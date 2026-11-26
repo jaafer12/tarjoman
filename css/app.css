@@ -149,11 +149,46 @@ svg{width:22px;height:22px;fill:currentColor;flex:none}
 .empty svg{width:48px;height:48px;opacity:.5}
 .danger-row{display:flex;justify-content:center;gap:8px;align-items:center;font-size:.9rem}
 
+/* Photo translation */
+.photo-langrow{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.photo-langrow .lbl{font-size:.85rem;color:var(--muted);font-weight:700}
+.photo-pick{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;padding:24px 8px}
+.photo-pick h2{margin:0;font-size:1.3rem}
+.photo-pick p{margin:0;color:var(--muted);max-width:32ch}
+.photo-pick small{color:var(--muted);font-size:.78rem;max-width:36ch}
+.pick-art{width:112px;height:112px;border-radius:32px;display:grid;place-items:center;color:var(--accent);
+  background:linear-gradient(135deg,var(--soft),var(--surface));box-shadow:var(--shadow);margin-bottom:6px;position:relative;overflow:hidden}
+.pick-art svg{width:56px;height:56px}
+.pick-art::after{content:"";position:absolute;inset-inline:14px;height:3px;border-radius:2px;background:var(--saffron);top:20%;animation:sweep 2.4s ease-in-out infinite alternate;opacity:.8}
+@keyframes sweep{to{top:78%}}
+.pick-btns{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:6px}
+.btn-main,.btn-sec{display:inline-flex;align-items:center;gap:8px;border-radius:999px;padding:12px 22px;font-weight:800;cursor:pointer;min-height:52px}
+.btn-main{background:var(--accent);color:var(--accent-ink);box-shadow:0 6px 18px rgba(11,127,131,.35)}
+.btn-sec{background:var(--surface);border:1px solid var(--line)}
+.photo-view{display:flex;flex-direction:column;gap:12px}
+.stage{position:relative;border-radius:var(--r);overflow:hidden;background:#000;box-shadow:var(--shadow);line-height:0}
+.stage canvas{width:100%;height:auto;display:block}
+.boxes{position:absolute;inset:0}
+.ocr-box{position:absolute;display:flex;align-items:center;justify-content:center;text-align:center;border-radius:4px;
+  background:rgba(255,255,255,.93);color:#0f2328;font-weight:700;line-height:1.15;overflow:hidden;padding:0 2px;
+  box-shadow:0 0 0 1.5px var(--saffron);cursor:pointer;font-size:calc(var(--h) * .62);white-space:nowrap}
+.ocr-box.pending{background:rgba(227,160,58,.18);color:transparent}
+.boxes.off .ocr-box{background:transparent;color:transparent}
+.scan{position:absolute;inset:0;background:rgba(5,20,22,.35)}
+.scan-line{position:absolute;inset-inline:0;height:3px;background:var(--saffron);box-shadow:0 0 18px 4px rgba(227,160,58,.7);animation:scanmove 1.6s ease-in-out infinite alternate}
+@keyframes scanmove{from{top:4%}to{top:94%}}
+.scan-card{position:absolute;inset-inline:16px;bottom:16px;background:var(--surface);color:var(--fg);border-radius:14px;padding:10px 14px;line-height:1.5;font-size:.9rem;display:flex;flex-direction:column;gap:6px}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+.photo-tools{display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap}
+.ocr-out{font-size:1.25em}
+.ocr-out[contenteditable="true"]{outline:2px dashed var(--accent);border-radius:8px;padding:6px}
+
 /* Tab bar */
-.tabbar{display:grid;grid-template-columns:repeat(4,1fr);background:var(--surface);border-top:1px solid var(--line);
+.tabbar{display:grid;grid-template-columns:repeat(5,1fr);background:var(--surface);border-top:1px solid var(--line);
   padding:6px max(8px,env(safe-area-inset-right,0px)) calc(env(safe-area-inset-bottom,0px) + 6px) max(8px,env(safe-area-inset-left,0px))}
 .tabbar button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;font-size:.75rem;color:var(--muted);border-radius:14px;min-height:54px}
-.tabbar button svg{padding:2px 14px;width:52px;height:28px;border-radius:999px;transition:background .2s}
+.tabbar button svg{padding:2px 10px;width:46px;height:28px;border-radius:999px;transition:background .2s}
 .tabbar button[aria-current="page"]{color:var(--accent);font-weight:800}
 .tabbar button[aria-current="page"] svg{background:var(--soft)}
 

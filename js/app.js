@@ -160,6 +160,7 @@ function go(name) {
   $$(".tabbar button").forEach(b => b.dataset.go === name ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   if (rec) rec.abort?.();
   if (name === "history") renderHistory();
+  if (name === "photo") warmOcr();
   store.set("tab", name);
 }
 $$(".tabbar button").forEach(b => (b.onclick = () => go(b.dataset.go)));
@@ -307,6 +308,158 @@ function renderPhrases() {
 }
 $("#phraseSearch").addEventListener("input", () => { renderCats(); renderPhrases(); });
 
+/* ---------- photo translation (on-device OCR with Tesseract) ---------- */
+const TESS_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+const OCR = { lang: store.get("ocrLang", "fas"), worker: null, workerLang: null, chain: Promise.resolve(), job: 0, lines: [], full: null };
+let tessP = null;
+function loadTess() {
+  return tessP ||= new Promise((res, rej) => {
+    const s = document.createElement("script"); s.src = TESS_URL; s.async = true;
+    s.onload = () => res(window.Tesseract); s.onerror = () => { tessP = null; s.remove(); rej(new Error("load")); };
+    document.head.append(s);
+  });
+}
+const OCR_MSG = {
+  "loading tesseract core": "يحمّل محرك القراءة…", "initializing tesseract": "يجهّز المحرك…",
+  "loading language traineddata": "يحمّل ملف اللغة…", "initializing api": "يجهّز…", "recognizing text": "يقرا النص…",
+};
+function ocrProgress(m) {
+  if (!m?.status) return;
+  $("#scanMsg").textContent = OCR_MSG[m.status] || "يشتغل…";
+  $("#scanBar").style.width = Math.round((m.progress || 0) * 100) + "%";
+}
+function getWorker(lang) {
+  // serialize so two calls never create two workers
+  const p = OCR.chain.then(async () => {
+    const T = await loadTess();
+    if (!OCR.worker) { OCR.worker = await T.createWorker(lang, 1, { logger: ocrProgress }); OCR.workerLang = lang; }
+    else if (OCR.workerLang !== lang) { await OCR.worker.reinitialize(lang); OCR.workerLang = lang; }
+    return OCR.worker;
+  });
+  OCR.chain = p.catch(() => {});
+  return p;
+}
+function warmOcr() { if (navigator.onLine || OCR.worker) getWorker(OCR.lang).then(() => ($("#ocrReady").textContent = "قراءة النص جاهزة ✓ وتشتغل بدون إنترنت")).catch(() => {}); }
+
+$$("#ocrLang button").forEach(b => {
+  b.setAttribute("aria-pressed", String(b.dataset.v === OCR.lang));
+  b.onclick = () => {
+    OCR.lang = b.dataset.v; store.set("ocrLang", OCR.lang);
+    $$("#ocrLang button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    if (OCR.file) runOcr(OCR.file);
+  };
+});
+["#camIn", "#galIn"].forEach(id => $(id).addEventListener("change", e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) runOcr(f); }));
+$("#photoNew").onclick = () => { OCR.job++; OCR.file = null; $("#photoView").hidden = true; $("#photoPick").hidden = false; };
+$("#photoOverlay").onclick = () => {
+  const off = $("#boxes").classList.toggle("off");
+  $("#photoOverlay").textContent = off ? "اعرض الترجمة على الصورة" : "إخفاء الترجمة عن الصورة";
+};
+
+async function decodeImage(file) {
+  try { return await createImageBitmap(file, { imageOrientation: "from-image" }); }
+  catch {
+    return await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); });
+  }
+}
+async function pool(items, n, fn) {
+  const out = new Array(items.length); let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k], k); } }));
+  return out;
+}
+function fitBoxes() {
+  const c = $("#photoCanvas"); if (!c.width) return;
+  const k = c.clientWidth / c.width;
+  $$("#boxes .ocr-box").forEach(b => b.style.setProperty("--h", Math.max(9, Number(b.dataset.h) * k) + "px"));
+}
+new ResizeObserver(fitBoxes).observe($("#stage"));
+
+async function runOcr(file) {
+  const job = ++OCR.job; OCR.file = file;
+  const sl = OCR.lang === "fas" ? "fa" : "ar", tl = sl === "fa" ? "ar" : "fa";
+  $("#photoPick").hidden = true; $("#photoView").hidden = false;
+  $("#boxes").textContent = ""; $("#ocrList").textContent = ""; $("#ocrFull").hidden = true; $("#ocrNote").textContent = "";
+  $("#scan").hidden = false; ocrProgress({ status: "initializing api", progress: 0 });
+
+  // draw (max 1800px) so the photo shows at once
+  let img;
+  try { img = await decodeImage(file); } catch { $("#scan").hidden = true; toast("ما گدرت أفتح الصورة"); return; }
+  const scale = Math.min(1, 1800 / Math.max(img.width, img.height));
+  const c = $("#photoCanvas"); c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+  const ctx = c.getContext("2d"); ctx.drawImage(img, 0, 0, c.width, c.height);
+  // grayscale copy for OCR
+  const g = document.createElement("canvas"); g.width = c.width; g.height = c.height;
+  const gx = g.getContext("2d"); gx.filter = "grayscale(1) contrast(1.35)"; gx.drawImage(c, 0, 0);
+
+  let data;
+  try {
+    const w = await getWorker(OCR.lang);
+    if (job !== OCR.job) return;
+    ({ data } = await w.recognize(g));
+  } catch {
+    if (job !== OCR.job) return;
+    $("#scan").hidden = true;
+    $("#ocrNote").textContent = navigator.onLine ? "صار خطأ بقراءة النص، جرّب صورة ثانية." : "أول مرة لازم إنترنت حتى ينزل ملف قراءة النص.";
+    return;
+  }
+  if (job !== OCR.job) return;
+  $("#scan").hidden = true;
+
+  const lines = (data.lines || []).map(l => ({ text: l.text.replace(/\s+/g, " ").trim(), b: l.bbox, conf: l.confidence }))
+    .filter(l => l.text.replace(/[^\p{L}\p{N}]/gu, "").length >= 2 && l.conf > 35);
+  if (!lines.length) { $("#ocrNote").textContent = "ما لگيت نص واضح. قرّب الكاميرا، خلّي الضوي زين، وتأكد من لغة النص فوق."; return; }
+
+  // boxes over the photo (pending until translated)
+  const boxes = lines.map(l => {
+    const d = el("div", "ocr-box pending");
+    d.style.left = (l.b.x0 / c.width * 100) + "%"; d.style.top = (l.b.y0 / c.height * 100) + "%";
+    d.style.width = ((l.b.x1 - l.b.x0) / c.width * 100) + "%"; d.style.height = ((l.b.y1 - l.b.y0) / c.height * 100) + "%";
+    d.dataset.h = l.b.y1 - l.b.y0; d.lang = tl;
+    $("#boxes").append(d); return d;
+  });
+  fitBoxes();
+
+  // full text translation (keeps context) + per-line for the overlay
+  const fullSrc = lines.map(l => l.text).join("\n");
+  $("#ocrFull").hidden = false; $("#ocrFullLang").textContent = "الترجمة الكاملة · " + LANGS[tl].name;
+  $("#ocrFullText").textContent = ""; $("#ocrBusy").hidden = false;
+  OCR.full = { src: fullSrc, out: "", sl, tl };
+  translate(fullSrc, sl, tl).then(r => {
+    if (job !== OCR.job) return;
+    OCR.full.out = r.text; $("#ocrFullText").textContent = r.text; $("#ocrFullText").lang = tl;
+    addHistory({ src: fullSrc, out: r.text, sl, tl });
+  }).catch(e => { if (job === OCR.job) $("#ocrFullText").textContent = e.offline ? "ماكو إنترنت للترجمة. النص المقروء موجود تحت." : "ما گدرت أترجم هسه."; })
+    .finally(() => { if (job === OCR.job) $("#ocrBusy").hidden = true; });
+
+  const list = $("#ocrList");
+  const rows = lines.map(l => {
+    const b = el("button", "item"); b.type = "button";
+    const t = el("span", "txt"); const a = el("span", "a", l.text); a.lang = sl; const f = el("span", "f", "…"); f.lang = tl; t.append(a, f);
+    const s = el("span", "ic"); s.append(icon(IC_SPEAK));
+    b.append(t, s); list.append(b); return { b, f, s };
+  });
+  await pool(lines, 4, async (l, i) => {
+    let out = "";
+    try { out = (await translate(l.text, sl, tl)).text; } catch { out = ""; }
+    if (job !== OCR.job) return;
+    const box = boxes[i];
+    box.classList.remove("pending"); box.textContent = out || l.text;
+    rows[i].f.textContent = out || "—";
+    const show = () => openShow(out || l.text, out ? tl : sl, l.text);
+    box.onclick = show; rows[i].b.onclick = show;
+    rows[i].s.onclick = e => { e.stopPropagation(); speak(out || l.text, out ? tl : sl, rows[i].s); };
+  });
+  fitBoxes();
+}
+$("#ocrSpeak").onclick = () => OCR.full?.out && speak(OCR.full.out, OCR.full.tl, $("#ocrSpeak"));
+$("#ocrShow").onclick = () => OCR.full?.out && openShow(OCR.full.out, OCR.full.tl, "");
+$("#ocrCopy").onclick = () => OCR.full?.out && navigator.clipboard.writeText(OCR.full.out).then(() => toast("تم النسخ"), () => toast("ما گدرت أنسخ"));
+$("#ocrEdit").onclick = () => {
+  if (!OCR.full) return;
+  go("translate"); setDir(OCR.full.sl); srcBox.value = OCR.full.src; autoGrow(); runTranslate({ commit: true });
+  toast("صحّح النص إذا بيه غلط، والترجمة تتحدّث فوراً");
+};
+
 /* ---------- history ---------- */
 let histFilter = "all";
 const isFav = (src, out) => history.some(h => h.src === src && h.out === out && h.fav);
@@ -432,7 +585,7 @@ async function applyUpdate() {
     throw 0;
   } catch {
     // fallback: clear caches and hard reload
-    try { const ks = await caches.keys(); await Promise.all(ks.filter(k => k.startsWith("tarjoman-") && k !== "tarjoman-fonts").map(k => caches.delete(k))); } catch {}
+    try { const ks = await caches.keys(); await Promise.all(ks.filter(k => k.startsWith("tarjoman-") && k !== "tarjoman-fonts" && k !== "tarjoman-ocr").map(k => caches.delete(k))); } catch {}
     location.reload();
   }
 }

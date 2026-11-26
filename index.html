@@ -132,6 +132,54 @@
       <p class="note">العبارات تشتغل بدون إنترنت. اضغط على أي عبارة حتى تكبر وتنقرى للطرف الثاني.</p>
     </section>
 
+    <!-- ========== Photo ========== -->
+    <section class="screen" id="scr-photo" data-screen="photo" hidden>
+      <div class="photo-langrow">
+        <span class="lbl">لغة النص بالصورة</span>
+        <div class="seg" id="ocrLang"><button type="button" data-v="fas" aria-pressed="true">فارسی</button><button type="button" data-v="ara" aria-pressed="false">عربي</button></div>
+      </div>
+
+      <div class="photo-pick" id="photoPick">
+        <div class="pick-art"><svg viewBox="0 0 24 24"><path d="M9 3 7.2 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3H9Zm3 15a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-2a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/></svg></div>
+        <h2>ترجم أي صورة</h2>
+        <p>صوّر لافتة، منيو، ورقة دوا أو تذكرة، والترجمة تطلع فوق النص على الصورة نفسها.</p>
+        <div class="pick-btns">
+          <label class="btn-main" for="camIn"><svg viewBox="0 0 24 24"><path d="M9 3 7.2 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3H9Zm3 15a5 5 0 1 1 0-10 5 5 0 0 1 0 10Z"/></svg>صوّر هسه</label>
+          <label class="btn-sec" for="galIn"><svg viewBox="0 0 24 24"><path d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2ZM8.5 13.5l2.5 3 3.5-4.5 4.5 6H5l3.5-4.5Z"/></svg>من المعرض</label>
+        </div>
+        <input type="file" accept="image/*" capture="environment" id="camIn" hidden>
+        <input type="file" accept="image/*" id="galIn" hidden>
+        <small id="ocrReady">أول مرة يحمّل ملف قراءة النص (بحدود ٤ ميغا)، وبعدها يشتغل حتى بدون إنترنت.</small>
+      </div>
+
+      <div class="photo-view" id="photoView" hidden>
+        <div class="stage" id="stage">
+          <canvas id="photoCanvas"></canvas>
+          <div class="boxes" id="boxes"></div>
+          <div class="scan" id="scan" hidden>
+            <div class="scan-line"></div>
+            <div class="scan-card"><span id="scanMsg">يقرا النص…</span><div class="bar"><i id="scanBar"></i></div></div>
+          </div>
+        </div>
+        <div class="photo-tools">
+          <button class="chip-btn" id="photoOverlay" type="button" aria-pressed="true">إخفاء الترجمة عن الصورة</button>
+          <button class="chip-btn" id="photoNew" type="button">صورة ثانية</button>
+        </div>
+        <div class="panel out-panel" id="ocrFull" hidden>
+          <div class="out-head"><span class="out-lang" id="ocrFullLang">الترجمة الكاملة</span><span class="busy" id="ocrBusy" hidden><i></i><i></i><i></i></span></div>
+          <div class="out ocr-out" id="ocrFullText"></div>
+          <div class="out-actions">
+            <button class="act" id="ocrSpeak" type="button"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4Z"/></svg><span>اسمع</span></button>
+            <button class="act" id="ocrShow" type="button"><svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4V4Zm10 0h6v6h-2V6h-4V4ZM4 14h2v4h4v2H4v-6Zm14 0h2v6h-6v-2h4v-4Z"/></svg><span>كبّر</span></button>
+            <button class="act" id="ocrCopy" type="button"><svg viewBox="0 0 24 24"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1Zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Zm0 16H8V7h11v14Z"/></svg><span>نسخ</span></button>
+            <button class="act" id="ocrEdit" type="button"><svg viewBox="0 0 24 24"><path d="M3 17.3V21h3.8L17.8 9.9l-3.7-3.7L3 17.3ZM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.7 3.7L20.7 7Z"/></svg><span>عدّل</span></button>
+          </div>
+        </div>
+        <div class="list" id="ocrList"></div>
+        <p class="note" id="ocrNote"></p>
+      </div>
+    </section>
+
     <!-- ========== History ========== -->
     <section class="screen" id="scr-history" data-screen="history" hidden>
       <div class="chips" id="histTabs">
@@ -154,6 +202,7 @@
   <nav class="tabbar" aria-label="الأقسام">
     <button type="button" data-go="translate" aria-current="page"><svg viewBox="0 0 24 24"><path d="m12.9 15.1-2.6-2.5v-.1A17.5 17.5 0 0 0 14 6h3V4h-7V2H8v2H1v2h11.2A15.8 15.8 0 0 1 9 11.4 15.6 15.6 0 0 1 6.7 8H4.7a17.6 17.6 0 0 0 3 4.5l-5.1 5 1.4 1.4 5-5 3.1 3.1.8-1.9ZM18.5 10h-2L12 22h2l1.1-3h4.8l1.1 3h2l-4.5-12Zm-2.6 7 1.6-4.3 1.6 4.3h-3.2Z"/></svg><span>ترجمة</span></button>
     <button type="button" data-go="conv"><svg viewBox="0 0 24 24"><path d="M21 6h-2v9H6v2a1 1 0 0 0 1 1h11l4 4V7a1 1 0 0 0-1-1Zm-4 6V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v14l4-4h10a1 1 0 0 0 1-1Z"/></svg><span>محادثة</span></button>
+    <button type="button" data-go="photo"><svg viewBox="0 0 24 24"><path d="M9 3 7.2 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3H9Zm3 15a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-2a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/></svg><span>صورة</span></button>
     <button type="button" data-go="phrases"><svg viewBox="0 0 24 24"><path d="M18 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2ZM6 4h5v8l-2.5-1.5L6 12V4Z"/></svg><span>عبارات</span></button>
     <button type="button" data-go="history"><svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 2 4.9l-1.4 1.4A9 9 0 1 0 13 3Zm-1 5v5l4.3 2.5.7-1.2-3.5-2.1V8H12Z"/></svg><span>السجل</span></button>
   </nav>

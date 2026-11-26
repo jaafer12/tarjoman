@@ -1,8 +1,9 @@
 // Service worker: caches the app shell per version so it works offline.
 // A new version waits until the user taps "حدّث الآن" (message: skipWaiting).
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const CACHE = "tarjoman-" + VERSION;
 const FONT_CACHE = "tarjoman-fonts";
+const OCR_CACHE = "tarjoman-ocr";
 const ASSETS = [
   "./", "index.html", "css/app.css", "js/version.js", "js/phrases.js", "js/app.js",
   "manifest.webmanifest", "version.json",
@@ -16,7 +17,7 @@ self.addEventListener("install", e => {
 self.addEventListener("activate", e => {
   e.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(k => k.startsWith("tarjoman-") && k !== CACHE && k !== FONT_CACHE).map(k => caches.delete(k)));
+    await Promise.all(keys.filter(k => k.startsWith("tarjoman-") && k !== CACHE && k !== FONT_CACHE && k !== OCR_CACHE).map(k => caches.delete(k)));
     await self.clients.claim();
   })());
 });
@@ -35,6 +36,18 @@ self.addEventListener("fetch", e => {
       const hit = await c.match(req);
       const net = fetch(req).then(r => { if (r.ok || r.type === "opaque") c.put(req, r.clone()); return r; }).catch(() => hit);
       return hit || net;
+    })());
+    return;
+  }
+  // OCR engine + language files (jsDelivr, version-pinned): cache first, so photo reading works offline
+  if (url.hostname === "cdn.jsdelivr.net") {
+    e.respondWith((async () => {
+      const c = await caches.open(OCR_CACHE);
+      const hit = await c.match(req);
+      if (hit) return hit;
+      const r = await fetch(req);
+      if (r.ok) c.put(req, r.clone());
+      return r;
     })());
     return;
   }
