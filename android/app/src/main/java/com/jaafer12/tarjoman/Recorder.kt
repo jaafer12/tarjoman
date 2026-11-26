@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.NoiseSuppressor
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -30,6 +32,8 @@ class Recorder {
         val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, rate))
         if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); throw IllegalStateException("mic") }
+        // The phone's own noise suppression, where it has one (taxis, bazaars, shrines are loud)
+        val ns = if (NoiseSuppressor.isAvailable()) runCatching { NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true } }.getOrNull() else null
         val frame = ShortArray(rate / 50) // 20 ms
         val pcm = ByteArrayOutputStream()
         var noise = 0.0; var frames = 0
@@ -51,19 +55,38 @@ class Recorder {
                     silentMs = 0; speechMs += 20
                 } else if (speaking) {
                     silentMs += 20
-                    if (silentMs >= 1300 && speechMs >= 300) break // a natural pause: done
+                    if (silentMs >= 2000 && speechMs >= 300) break // 2 s of quiet: done (1.3 s cut people off mid-sentence)
                 }
                 if (!speaking && totalMs >= 7000) return@withContext null // nobody spoke
                 if (totalMs >= 30000) break
             }
         } finally {
             runCatching { rec.stop() }
+            ns?.release()
             rec.release()
         }
         if (!speaking && !stopRequested) return@withContext null
         val data = pcm.toByteArray()
         if (data.size < rate) return@withContext null // under half a second
-        wav(data, rate)
+        wav(normalize(data), rate)
+    }
+
+    /** Raises a quiet recording to a healthy level (up to 8x), so a soft voice is heard as well as a loud one. */
+    private fun normalize(pcm: ByteArray): ByteArray {
+        var peak = 1
+        for (i in 0 until pcm.size - 1 step 2) {
+            val s = (pcm[i].toInt() and 0xff) or (pcm[i + 1].toInt() shl 8)
+            peak = maxOf(peak, abs(s.toShort().toInt()))
+        }
+        val gain = minOf(8.0, 20000.0 / peak)
+        if (gain <= 1.05) return pcm
+        val out = ByteArray(pcm.size)
+        for (i in 0 until pcm.size - 1 step 2) {
+            val s = ((pcm[i].toInt() and 0xff) or (pcm[i + 1].toInt() shl 8)).toShort().toInt()
+            val v = (s * gain).toInt().coerceIn(-32768, 32767)
+            out[i] = v.toByte(); out[i + 1] = (v shr 8).toByte()
+        }
+        return out
     }
 
     private fun wav(pcm: ByteArray, rate: Int): ByteArray {

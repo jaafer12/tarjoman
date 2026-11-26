@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
@@ -80,6 +81,7 @@ fun TranslateScreen(vm: AppViewModel, withMic: WithMic) {
     val c = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     val speaking by vm.speaker.speaking.collectAsState()
+    val inputFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     Box(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -106,7 +108,7 @@ fun TranslateScreen(vm: AppViewModel, withMic: WithMic) {
                         cursorBrush = SolidColor(c.primary),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { vm.submit() }),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 84.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 84.dp).focusRequester(inputFocus),
                         decorationBox = { inner ->
                             Box {
                                 if (vm.input.isEmpty()) Text(
@@ -119,10 +121,17 @@ fun TranslateScreen(vm: AppViewModel, withMic: WithMic) {
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            if (vm.listeningOwner == "main") "● يسمع… احچي، ويوقف لحاله لمن تسكت" else if (vm.hearingOwner == "main") "يفهم كلامك ويترجم المعنى…" else "",
+                            if (vm.listeningOwner == "main") "● يسمع… احچي، ويوقف لحاله لمن تسكت ثانيتين" else if (vm.hearingOwner == "main") vm.hearingStage else "",
                             color = c.error, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f),
                         )
                         if (vm.input.isNotEmpty()) TextButton(onClick = vm::clearInput) { Text("مسح") }
+                    }
+                    // After a smart recording: check the microphone, or fix a misheard word (translation follows as you type)
+                    if (vm.hasRecording && vm.listeningOwner == null && vm.hearingOwner == null && vm.input.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Pill("اسمع تسجيلك") { vm.playRecording() }
+                            Pill("مو هذا قصدي؟ صحّحه") { inputFocus.requestFocus() }
+                        }
                     }
                 }
             }
@@ -301,7 +310,7 @@ private fun ConvHalf(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     when {
-                        thinking -> if (lang == Lang.FA) "در حال ترجمه…" else "يترجم…"
+                        thinking -> vm.hearingStage.ifEmpty { if (lang == Lang.FA) "در حال ترجمه…" else "يترجم…" }
                         listening -> if (lang == Lang.FA) "گوش می‌دهم… (تمام شد؟ بزنید)" else "يسمع… (اضغط إذا خلصت)"
                         else -> micLabel
                     },

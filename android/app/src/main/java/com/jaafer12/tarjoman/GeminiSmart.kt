@@ -53,18 +53,33 @@ object GeminiSmart {
         return out
     }
 
-    data class Heard(val heard: String, val translation: String)
+    /*
+     * Hearing models, from a benchmark of Iraqi sentences with a quiet voice and street noise
+     * (share of words heard right): flash-lite-latest 28% in 2 s (it guesses sentences),
+     * 3.1-flash-lite 70% in 2 s, flash-latest 91% in 8-15 s. The app runs the fast one for an
+     * instant draft and the accurate one in parallel, and only speaks the accurate result.
+     */
+    const val HEAR_FAST = "gemini-3.1-flash-lite"
+    const val HEAR_ACCURATE = "gemini-flash-latest"
 
-    /** Hears a WAV recording in [from]'s language and translates it, in one request. */
-    suspend fun hear(wav: ByteArray, from: Lang, key: String, context: List<Turn> = emptyList()): Heard {
+    /**
+     * Writes down exactly what was said: verbatim, Iraqi spelling kept, nothing corrected or completed.
+     * No conversation context here on purpose: context made the model "hear" earlier sentences.
+     */
+    suspend fun transcribe(wav: ByteArray, from: Lang, key: String, model: String): String {
         val prompt = when (from) {
-            Lang.AR -> "The audio is a traveller speaking Iraqi Arabic dialect.\n1) \"heard\": write what was said in Arabic script, keeping the Iraqi words."
-            Lang.FA -> "The audio is an Iranian speaking Persian.\n1) \"heard\": write what was said in Persian script."
-        } + "\n2) \"translation\": the translation, following these rules:\n" + rules(from) + contextText(context) +
-            "\nIf the audio is silent, noise only or unclear, return empty strings."
+            Lang.AR ->
+                "Transcribe this audio VERBATIM. The speaker is Iraqi and speaks Iraqi Arabic dialect, not Modern Standard Arabic.\n" +
+                    "Write exactly the words spoken, in Arabic script, with Iraqi spelling (شكد not كم، هسه not الآن، اكو not يوجد، جنط not حقيبة، گ and چ where spoken). " +
+                    "Do not correct, paraphrase, translate or complete the sentence. If a word is unclear, write it as it sounds.\n$IRAQI_HINTS"
+            Lang.FA ->
+                "Transcribe this audio VERBATIM. The speaker is Iranian and speaks everyday Persian (Tehran).\n" +
+                    "Write exactly the words spoken, in Persian script with ی and ک, keeping spoken forms (میخوام، چنده، میشه). " +
+                    "Do not correct, paraphrase, translate or complete the sentence. If a word is unclear, write it as it sounds."
+        } + "\nIf the audio is silent or only noise, return an empty string."
         val schema = JSONObject().put("type", "OBJECT")
-            .put("properties", JSONObject().put("heard", JSONObject().put("type", "STRING")).put("translation", JSONObject().put("type", "STRING")))
-            .put("required", JSONArray().put("heard").put("translation"))
+            .put("properties", JSONObject().put("heard", JSONObject().put("type", "STRING")))
+            .put("required", JSONArray().put("heard"))
         val body = JSONObject()
             .put(
                 "contents",
@@ -77,9 +92,8 @@ object GeminiSmart {
                     ),
                 ),
             )
-            .put("generationConfig", JSONObject().put("temperature", 0.2).put("responseMimeType", "application/json").put("responseSchema", schema))
-        val o = JSONObject(call(body, key, timeoutMs = 30000))
-        return Heard(o.optString("heard").trim(), o.optString("translation").trim())
+            .put("generationConfig", JSONObject().put("temperature", 0).put("responseMimeType", "application/json").put("responseSchema", schema))
+        return JSONObject(post(model, body, key, timeoutMs = 30000)).optString("heard").trim()
     }
 
     private fun parts(p: JSONObject) = JSONObject().put("parts", JSONArray().put(p))

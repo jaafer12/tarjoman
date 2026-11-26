@@ -64,6 +64,13 @@ class Speaker(private val ctx: Context, private val store: Store) {
         }
     }
 
+    /** Plays any audio file (used to replay the user's own recording), without the volume boost. */
+    suspend fun playFile(f: File) {
+        stop()
+        _speaking.value = true
+        try { play(f) } finally { _speaking.value = false }
+    }
+
     fun stop() {
         player?.runCatching { stop(); release() }
         player = null
