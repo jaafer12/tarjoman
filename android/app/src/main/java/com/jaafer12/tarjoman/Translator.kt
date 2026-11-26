@@ -1,0 +1,79 @@
+package com.jaafer12.tarjoman
+
+import android.content.Context
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.common.model.RemoteModelManager
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.TranslateRemoteModel
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.TranslatorOptions
+import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Translation in order: phrasebook → saved answers → Google → MyMemory → ML Kit on the phone.
+ * The last one needs its language packs downloaded once (Settings).
+ */
+class Translator(private val ctx: Context, private val store: Store) {
+    data class Result(val text: String, val engine: String)
+    class Failed(val offline: Boolean) : Exception()
+
+    private val phraseIndex: Map<Lang, Map<String, String>> = mapOf(
+        Lang.AR to PHRASES.flatMap { it.items }.associate { normalize(it.ar) to it.fa },
+        Lang.FA to PHRASES.flatMap { it.items }.associate { normalize(it.fa) to it.ar },
+    )
+
+    private val clients = mutableMapOf<Lang, com.google.mlkit.nl.translate.Translator>()
+    private fun mlCode(l: Lang) = if (l == Lang.AR) TranslateLanguage.ARABIC else TranslateLanguage.PERSIAN
+    private fun client(from: Lang) = clients.getOrPut(from) {
+        Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(mlCode(from)).setTargetLanguage(mlCode(from.other)).build())
+    }
+
+    suspend fun translate(text: String, from: Lang): Result {
+        val t = text.trim()
+        if (t.isEmpty()) return Result("", "")
+        phraseIndex[from]?.get(normalize(t))?.let { return Result(it, "عبارة جاهزة") }
+        store.memo(from, t)?.let { return Result(it, "محفوظة") }
+        val online = ctx.isOnline()
+        if (online) {
+            attempt { google(t, from) }?.let { store.putMemo(from, t, it); return Result(it, "Google") }
+            attempt { myMemory(t, from) }?.let { store.putMemo(from, t, it); return Result(it, "MyMemory") }
+        }
+        attempt { client(from).translate(t).await() }?.let { return Result(it, "بدون إنترنت") }
+        throw Failed(offline = !online)
+    }
+
+    private inline fun attempt(block: () -> String): String? = try {
+        block().takeIf { it.isNotBlank() }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    private suspend fun google(t: String, from: Lang): String {
+        val url = "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl=${from.code}&tl=${from.other.code}&q=${enc(t)}"
+        val arr = JSONArray(String(httpGet(url, timeoutMs = 6000))).getJSONArray(0)
+        return buildString { for (i in 0 until arr.length()) append(arr.getJSONArray(i).optString(0)) }
+    }
+
+    private suspend fun myMemory(t: String, from: Lang): String {
+        val url = "https://api.mymemory.translated.net/get?q=${enc(t)}&langpair=${from.code}|${from.other.code}"
+        val o = JSONObject(String(httpGet(url, timeoutMs = 6000)))
+        if (o.optString("responseStatus") != "200") error("mymemory")
+        return o.getJSONObject("responseData").getString("translatedText")
+    }
+
+    /** True when both Arabic and Persian packs are on the phone. */
+    suspend fun offlineReady(): Boolean = runCatching {
+        val have = RemoteModelManager.getInstance().getDownloadedModels(TranslateRemoteModel::class.java).await().map { it.language }
+        TranslateLanguage.ARABIC in have && TranslateLanguage.PERSIAN in have
+    }.getOrDefault(false)
+
+    suspend fun downloadOffline() {
+        val cond = DownloadConditions.Builder().build()
+        client(Lang.AR).downloadModelIfNeeded(cond).await()
+        client(Lang.FA).downloadModelIfNeeded(cond).await()
+    }
+}

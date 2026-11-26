@@ -1,0 +1,255 @@
+package com.jaafer12.tarjoman.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.jaafer12.tarjoman.AppViewModel
+import com.jaafer12.tarjoman.ShowData
+
+/** Full screen, huge text, for showing the other person. Keeps the screen on. */
+@Composable
+fun ShowDialog(data: ShowData, vm: AppViewModel) {
+    val c = MaterialTheme.colorScheme
+    var flipped by remember { mutableStateOf(false) }
+    val speaking by vm.speaker.speaking.collectAsState()
+    val view = LocalView.current
+    DisposableEffect(Unit) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
+    Dialog(onDismissRequest = { vm.show = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = c.background) {
+            Column(
+                Modifier.statusBarsPadding().navigationBarsPadding().padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().rotate(if (flipped) 180f else 0f).verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                ) {
+                    Spacer(Modifier.height(40.dp))
+                    Text(data.lang.label, color = c.primary, fontWeight = FontWeight.ExtraBold)
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        data.text, fontSize = if (data.text.length > 60) 34.sp else 46.sp, lineHeight = if (data.text.length > 60) 48.sp else 62.sp,
+                        fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
+                    )
+                    if (data.original.isNotBlank()) {
+                        Spacer(Modifier.height(16.dp))
+                        Text(data.original, color = c.onSurfaceVariant, textAlign = TextAlign.Center)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = { if (speaking) vm.stopSpeaking() else vm.speak(data.text, data.lang) },
+                        colors = ButtonDefaults.buttonColors(containerColor = if (speaking) Saffron else c.primary),
+                        modifier = Modifier.height(54.dp),
+                    ) {
+                        Icon(if (speaking) Ic.Stop else Ic.Speaker, null); Spacer(Modifier.width(6.dp))
+                        Text(if (speaking) "إيقاف" else "اسمع", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(onClick = { flipped = !flipped }, modifier = Modifier.height(54.dp)) {
+                        Icon(Ic.Flip, null); Spacer(Modifier.width(6.dp)); Text("اقلب")
+                    }
+                    OutlinedButton(onClick = { vm.stopSpeaking(); vm.show = null }, modifier = Modifier.height(54.dp)) { Text("رجوع") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun NewsDialog(vm: AppViewModel) {
+    val c = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = { vm.closeNews() },
+        title = { Text("ما الجديد · v${vm.version}") },
+        text = {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                vm.changelog.forEach { e ->
+                    val current = e.version == vm.version
+                    Surface(
+                        shape = RoundedCornerShape(16.dp), color = if (current) c.primaryContainer else c.surface,
+                        border = BorderStroke(1.dp, if (current) c.primary else c.outline),
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("v" + e.version, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Ltr))
+                                if (current) { Spacer(Modifier.width(8.dp)); Text("الحالي", color = c.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                Spacer(Modifier.weight(1f))
+                                Text(e.date, fontSize = 12.sp, color = c.onSurfaceVariant)
+                            }
+                            e.notes.forEach { Text("• $it", fontSize = 15.sp) }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { vm.closeNews() }) { Text("تمام") } },
+    )
+}
+
+@Composable
+fun SettingsDialog(vm: AppViewModel) {
+    val c = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = { vm.showSettings = false },
+        title = { Text("الإعدادات") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                SwitchRow("صوت عالي للطرف الثاني", "يرفع الصوت ويقوّيه وقت تشغيل الترجمة", vm.loud, vm::changeLoud)
+                SwitchRow("نطق الترجمة تلقائياً", "بعد ما تخلص حچي، الترجمة تنقرى بصوت", vm.autoSpeak, vm::changeAutoSpeak)
+                SwitchRow("نطق أبطأ", "أوضح للي يسمع لأول مرة", vm.slow, vm::changeSlow)
+                SwitchRow("ترجمة فورية أثناء الكتابة", "بدون ما تضغط زر", vm.live, vm::changeLive)
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.outline)
+                AiVoiceSection(vm)
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.outline)
+                Text("ترجمة بدون إنترنت", fontWeight = FontWeight.Bold)
+                Text(
+                    if (vm.offlineReady) "جاهزة ✓ لو انقطع النت، الترجمة تشتغل على الهاتف."
+                    else "نزّل حزمة العربي والفارسي (حوالي ٦٠ ميغا) قبل السفر، حتى تترجم بدون نت.",
+                    fontSize = 13.sp, color = c.onSurfaceVariant,
+                )
+                if (!vm.offlineReady) {
+                    Spacer(Modifier.height(6.dp))
+                    Button(onClick = vm::downloadOffline, enabled = !vm.offlineDownloading) {
+                        Text(if (vm.offlineDownloading) "ينزّل…" else "نزّل الحزمة")
+                    }
+                    if (vm.offlineDownloading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.outline)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("الإصدار ${vm.version}", fontWeight = FontWeight.Bold)
+                        Text("التحديثات من GitHub", fontSize = 13.sp, color = c.onSurfaceVariant)
+                    }
+                    TextButton(onClick = { vm.checkUpdate(true) }, enabled = !vm.checking) { Text(if (vm.checking) "يتحقق…" else "تحقق من التحديث") }
+                }
+                TextButton(onClick = { vm.showSettings = false; vm.showNews = true }) { Text("ما الجديد") }
+            }
+        },
+        confirmButton = { TextButton(onClick = { vm.showSettings = false }) { Text("تم") } },
+    )
+}
+
+@Composable
+private fun AiVoiceSection(vm: AppViewModel) {
+    val c = MaterialTheme.colorScheme
+    Text("صوت فارسي بالذكاء الاصطناعي (Gemini)", fontWeight = FontWeight.Bold)
+    if (!vm.hasKey) {
+        var key by remember { mutableStateOf("") }
+        Text(
+            "Google ما عنده صوت فارسي مجاني، فنستخدم Gemini بمفتاحك الشخصي. اعمل مفتاح مجاني من aistudio.google.com والصقه هنا. ينحفظ بهذا الهاتف بس.",
+            fontSize = 13.sp, color = c.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(6.dp))
+        androidx.compose.material3.OutlinedTextField(
+            value = key, onValueChange = { key = it }, singleLine = true,
+            label = { Text("مفتاح Gemini API") },
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(6.dp))
+        Button(onClick = { vm.saveKey(key) }, enabled = key.length > 20) { Text("احفظ وجرّب الصوت") }
+        return
+    }
+    Text(
+        if (vm.voiceTesting) "يجرّب الصوت…" else "المفتاح محفوظ ✓ الترجمة الفارسية تنقرى بصوت طبيعي، وكل جملة تنحفظ وتنعاد بدون نت.",
+        fontSize = 13.sp, color = c.onSurfaceVariant,
+    )
+    Row(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("الصوت:", fontSize = 14.sp)
+        Pill("امرأة", !vm.maleVoice) { vm.changeMaleVoice(false) }
+        Pill("رجل", vm.maleVoice) { vm.changeMaleVoice(true) }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = vm::testVoice, enabled = !vm.voiceTesting) { Text("جرّب الصوت") }
+        TextButton(onClick = vm::removeKey) { Text("احذف المفتاح", color = c.error) }
+    }
+    Spacer(Modifier.height(6.dp))
+    Text("أصوات العبارات الجاهزة بدون إنترنت: ${vm.phrasesCached} من ${vm.phraseCount}", fontSize = 13.sp)
+    val p = vm.prefetch
+    if (p != null) {
+        LinearProgressIndicator(progress = { if (p.second == 0) 1f else p.first.toFloat() / p.second }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+        Text("ينزّل ${p.first + 1} من ${p.second}… خلّي التطبيق مفتوح", fontSize = 12.sp, color = c.onSurfaceVariant)
+    } else if (vm.phrasesCached < vm.phraseCount) {
+        OutlinedButton(onClick = vm::prefetchPhrases) { Text("نزّل أصوات كل العبارات قبل السفر") }
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, sub: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Bold)
+            Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = value, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+fun UpdateDialog(vm: AppViewModel) {
+    val r = vm.update ?: run { vm.showUpdate = false; return }
+    val p = vm.downloadProgress
+    AlertDialog(
+        onDismissRequest = { if (p == null) vm.showUpdate = false },
+        title = { Text("تحديث جديد ${r.version}") },
+        text = {
+            Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("عندك ${vm.version}. شنو الجديد:", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                r.notes.forEach { Text("• $it") }
+                if (p != null) {
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                    Text("ينزّل… ${(p * 100).toInt()}٪", fontSize = 13.sp)
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = vm::installUpdate, enabled = p == null) { Text("نزّل وثبّت") }
+        },
+        dismissButton = { TextButton(onClick = { vm.showUpdate = false }, enabled = p == null) { Text("بعدين", color = Color.Unspecified) } },
+    )
+}

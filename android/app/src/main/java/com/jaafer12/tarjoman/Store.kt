@@ -1,0 +1,49 @@
+package com.jaafer12.tarjoman
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class HistoryItem(val src: String, val out: String, val from: Lang, val ts: Long, val fav: Boolean = false)
+
+/** Settings, history and a translation cache, kept in SharedPreferences. */
+class Store(ctx: Context) {
+    private val p = ctx.getSharedPreferences("tarjoman", Context.MODE_PRIVATE)
+    private val memo = ctx.getSharedPreferences("memo", Context.MODE_PRIVATE)
+
+    private fun bool(key: String, def: Boolean) = p.getBoolean(key, def)
+    private fun put(key: String, v: Boolean) = p.edit().putBoolean(key, v).apply()
+
+    var autoSpeak: Boolean get() = bool("autoSpeak", true); set(v) = put("autoSpeak", v)
+    var loud: Boolean get() = bool("loud", true); set(v) = put("loud", v)
+    var slow: Boolean get() = bool("slow", false); set(v) = put("slow", v)
+    var live: Boolean get() = bool("live", true); set(v) = put("live", v)
+    var maleVoice: Boolean get() = bool("maleVoice", false); set(v) = put("maleVoice", v)
+    /** The user's own Gemini API key. Kept only in this app's private storage (backup is off). */
+    var geminiKey: String?
+        get() = p.getString("geminiKey", null)?.takeIf { it.isNotBlank() }
+        set(v) = p.edit().putString("geminiKey", v?.trim()).apply()
+    var from: Lang get() = Lang.of(p.getString("from", "ar")); set(v) = p.edit().putString("from", v.code).apply()
+    var lastSeenVersion: String? get() = p.getString("lastSeenVersion", null); set(v) = p.edit().putString("lastSeenVersion", v).apply()
+
+    fun memo(from: Lang, text: String): String? = memo.getString(from.code + ":" + text, null)
+    fun putMemo(from: Lang, text: String, out: String) {
+        val e = memo.edit()
+        if (memo.all.size > 800) e.clear()
+        e.putString(from.code + ":" + text, out).apply()
+    }
+
+    fun loadHistory(): List<HistoryItem> = runCatching {
+        val arr = JSONArray(p.getString("history", "[]"))
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            HistoryItem(o.getString("s"), o.getString("o"), Lang.of(o.getString("f")), o.getLong("t"), o.optBoolean("v"))
+        }
+    }.getOrDefault(emptyList())
+
+    fun saveHistory(items: List<HistoryItem>) {
+        val arr = JSONArray()
+        items.take(300).forEach { arr.put(JSONObject().put("s", it.src).put("o", it.out).put("f", it.from.code).put("t", it.ts).put("v", it.fav)) }
+        p.edit().putString("history", arr.toString()).apply()
+    }
+}

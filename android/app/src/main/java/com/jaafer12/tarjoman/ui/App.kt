@@ -1,0 +1,199 @@
+package com.jaafer12.tarjoman.ui
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.jaafer12.tarjoman.AppViewModel
+import com.jaafer12.tarjoman.R
+import kotlinx.coroutines.launch
+
+fun Context.copyText(text: String) {
+    getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("ترجمان", text))
+}
+
+/** Runs an action once the microphone permission is granted. */
+typealias WithMic = (() -> Unit) -> Unit
+
+@Composable
+fun App(vm: AppViewModel) {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val snack = remember { SnackbarHostState() }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { vm.messages.collect { snack.showSnackbar(it) } }
+
+    var pendingMic by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) pendingMic?.invoke() else scope.launch { snack.showSnackbar("التطبيق يحتاج إذن المايك حتى يسمع الحچي") }
+        pendingMic = null
+    }
+    val withMic: WithMic = { action ->
+        when {
+            !vm.micAvailable -> scope.launch { snack.showSnackbar("هاتفك ما بيه خدمة تعرّف على الصوت. ثبّت تطبيق Google") }
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> action()
+            else -> { pendingMic = action; permission.launch(Manifest.permission.RECORD_AUDIO) }
+        }
+    }
+
+    var bannerClosed by rememberSaveable { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = { TopBar(vm) },
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                listOf("ترجمة" to Ic.Translate, "محادثة" to Ic.Chat, "عبارات" to Ic.Book, "السجل" to Ic.History).forEachIndexed { i, (label, icon) ->
+                    NavigationBarItem(
+                        selected = tab == i,
+                        onClick = { if (tab != i) { vm.stopAll(); tab = i } },
+                        icon = { Icon(icon, null) },
+                        label = { Text(label, fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal) },
+                        colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    )
+                }
+            }
+        },
+        snackbarHost = { SnackbarHost(snack) },
+        containerColor = MaterialTheme.colorScheme.background,
+    ) { pad ->
+        Column(Modifier.padding(pad).consumeWindowInsets(pad).imePadding().fillMaxSize()) {
+            val up = vm.update
+            if (up != null && !bannerClosed) UpdateBanner(up.version, up.notes.firstOrNull(), onOpen = { vm.showUpdate = true }, onClose = { bannerClosed = true })
+            Box(Modifier.weight(1f)) {
+                when (tab) {
+                    0 -> TranslateScreen(vm, withMic)
+                    1 -> ConversationScreen(vm, withMic)
+                    2 -> PhrasesScreen(vm)
+                    else -> HistoryScreen(vm)
+                }
+            }
+        }
+    }
+
+    vm.show?.let { ShowDialog(it, vm) }
+    if (vm.showNews) NewsDialog(vm)
+    if (vm.showSettings) SettingsDialog(vm)
+    if (vm.showUpdate) UpdateDialog(vm)
+}
+
+@Composable
+private fun TopBar(vm: AppViewModel) {
+    val bar = if (MaterialTheme.colorScheme.background.luminance() > 0.5f) Firuzeh else MaterialTheme.colorScheme.surface
+    Surface(color = bar, contentColor = Color.White) {
+        Row(
+            Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Image(painterResource(R.mipmap.ic_launcher), null, Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("ترجمان", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                Text(
+                    "v" + vm.version, fontSize = 12.sp, color = Color.White.copy(alpha = .8f),
+                    style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Ltr),
+                    modifier = Modifier.clickable { vm.showNews = true },
+                )
+            }
+            Box {
+                IconButton(onClick = { if (vm.update != null) vm.showUpdate = true else vm.checkUpdate(true) }) {
+                    Icon(Ic.Update, "تحقق من التحديث", tint = Color.White)
+                }
+                if (vm.update != null) Box(Modifier.padding(10.dp).size(10.dp).clip(CircleShape).background(Saffron).align(Alignment.TopStart))
+            }
+            IconButton(onClick = { vm.refreshOffline(); vm.showSettings = true }) { Icon(Ic.Settings, "الإعدادات", tint = Color.White) }
+        }
+    }
+}
+
+private fun Color.luminance(): Float = 0.299f * red + 0.587f * green + 0.114f * blue
+
+@Composable
+private fun UpdateBanner(version: String, note: String?, onOpen: () -> Unit, onClose: () -> Unit) {
+    Surface(color = Lapis, contentColor = Color.White, modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("تحديث جديد $version", fontWeight = FontWeight.Bold, color = Color.White)
+                if (note != null) Text(note, fontSize = 13.sp, maxLines = 1, color = Color.White.copy(alpha = .85f))
+            }
+            TextButton(onClick = onOpen) { Text("حدّث", color = Saffron, fontWeight = FontWeight.ExtraBold) }
+            IconButton(onClick = onClose) { Icon(Ic.Close, "إغلاق", tint = Color.White) }
+        }
+    }
+}
+
+@Composable
+fun SectionGap() = Spacer(Modifier.height(4.dp))
+
+@Composable
+fun Pill(text: String, selected: Boolean = false, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = if (selected) c.primary else c.surface,
+        contentColor = if (selected) c.onPrimary else c.onSurface,
+        border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, c.outline),
+    ) {
+        Text(text, Modifier.padding(horizontal = 14.dp, vertical = 8.dp), fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+    }
+}
+
+val CardShape = RoundedCornerShape(22.dp)
+val Gap = Arrangement.spacedBy(12.dp)
