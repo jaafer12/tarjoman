@@ -18,6 +18,10 @@ class Store(ctx: Context) {
     var loud: Boolean get() = bool("loud", true); set(v) = put("loud", v)
     var slow: Boolean get() = bool("slow", false); set(v) = put("slow", v)
     var live: Boolean get() = bool("live", true); set(v) = put("live", v)
+    /** Meaning-aware translation with Gemini (when a key is set). */
+    var smart: Boolean get() = bool("smart", true); set(v) = put("smart", v)
+    /** Gemini hears the recording itself: much better with Iraqi dialect than phone speech recognition. */
+    var smartHearing: Boolean get() = bool("smartHearing", true); set(v) = put("smartHearing", v)
     var maleVoice: Boolean get() = bool("maleVoice", false); set(v) = put("maleVoice", v)
     /** The user's own Gemini API key. Kept only in this app's private storage (backup is off). */
     var geminiKey: String?

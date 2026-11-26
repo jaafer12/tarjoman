@@ -30,10 +30,16 @@ class Translator(private val ctx: Context, private val store: Store) {
         Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(mlCode(from)).setTargetLanguage(mlCode(from.other)).build())
     }
 
-    suspend fun translate(text: String, from: Lang): Result {
+    suspend fun translate(text: String, from: Lang, smart: Boolean = false, context: List<Turn> = emptyList()): Result {
         val t = text.trim()
         if (t.isEmpty()) return Result("", "")
         phraseIndex[from]?.get(normalize(t))?.let { return Result(it, "عبارة جاهزة") }
+        // Gemini: understands Iraqi dialect and translates the meaning, not word by word
+        val key = store.geminiKey
+        if (smart && key != null) {
+            store.memo(from, "g|$t")?.let { if (context.isEmpty()) return Result(it, "Gemini ذكي") }
+            attempt { GeminiSmart.translate(t, from, key, context) }?.let { store.putMemo(from, "g|$t", it); return Result(it, "Gemini ذكي") }
+        }
         store.memo(from, t)?.let { return Result(it, "محفوظة") }
         val online = ctx.isOnline()
         if (online) {

@@ -52,7 +52,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (d != from) changeFrom(d)
         tJob?.cancel()
         if (!store.live) return
-        tJob = viewModelScope.launch { delay(300); translateNow() }
+        // Instant draft from Google while typing, then Gemini's smart translation once the user pauses.
+        tJob = viewModelScope.launch {
+            delay(300)
+            val smart = smartReady()
+            translateNow(smart = false, partial = smart)
+            if (smart) { delay(600); translateNow() }
+        }
+    }
+
+    /** Gemini is used for meaning-aware translation and hearing when the user has a key and is online. */
+    private fun smartReady() = store.geminiKey != null && store.smart && getApplication<Application>().isOnline()
+
+    /** Recent exchanges, so Gemini translates with the conversation in mind. */
+    private val turns = ArrayDeque<Turn>()
+    private fun remember(from: Lang, text: String, out: String) {
+        turns.addLast(Turn(from, text, out))
+        while (turns.size > 10) turns.removeFirst()
     }
 
     fun submit() { tJob?.cancel(); tJob = viewModelScope.launch { translateNow(commit = true) } }
@@ -65,17 +81,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (prev.isNotBlank()) { input = prev; submit() } else { output = ""; engine = "" }
     }
 
-    private suspend fun translateNow(commit: Boolean = false, speakAfter: Boolean = false, partial: Boolean = false) {
+    private suspend fun translateNow(commit: Boolean = false, speakAfter: Boolean = false, partial: Boolean = false, smart: Boolean = true) {
         hJob?.cancel()
         val text = input
         if (text.isBlank()) { output = ""; engine = ""; busy = false; return }
         busy = true
         try {
-            val r = translator.translate(text, from)
+            val r = translator.translate(text, from, smart = smart && smartReady(), context = turns.toList())
             output = r.text; engine = r.engine; provisional = partial; error = null
             if (partial) return
-            if (commit) addHistory(text.trim(), r.text, from)
-            else hJob = viewModelScope.launch { delay(2500); addHistory(text.trim(), r.text, from) }
+            if (commit) { addHistory(text.trim(), r.text, from); remember(from, text.trim(), r.text) }
+            else hJob = viewModelScope.launch { delay(2500); addHistory(text.trim(), r.text, from); remember(from, text.trim(), r.text) }
             if (speakAfter && store.autoSpeak) speak(r.text, from.other)
         } catch (e: CancellationException) {
             throw e
@@ -91,7 +107,63 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- microphone ----------
     val micAvailable: Boolean get() = listener.available
 
+    // Smart hearing: record, then Gemini hears the Iraqi dialect and translates the meaning in one request.
+    var micLevel by mutableStateOf(0f); private set
+    var hearingOwner by mutableStateOf<String?>(null); private set
+    private var recorder: Recorder? = null
+    private var recJob: Job? = null
+
+    private fun smartHearingReady() = smartReady() && store.smartHearing
+
+    private fun smartListen(lang: Lang, owner: String, onResult: (GeminiSmart.Heard) -> Unit) {
+        if (listeningOwner == owner) { recorder?.stop(); return } // tap again = done talking
+        if (hearingOwner != null) return
+        listener.cancel(); recorder?.stop(); speaker.stop()
+        val key = store.geminiKey ?: return
+        val r = Recorder()
+        recorder = r
+        listeningOwner = owner
+        recJob = viewModelScope.launch {
+            val wav = try {
+                r.record(onLevel = { micLevel = it }, onSpeech = {})
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                say("ما گدرت أفتح المايك"); null
+            } finally {
+                listeningOwner = null; micLevel = 0f
+            }
+            if (wav == null) { say("ما سمعت شي، احچي بعد ما تضغط المايك"); return@launch }
+            hearingOwner = owner
+            try {
+                val h = GeminiSmart.hear(wav, lang, key, turns.toList())
+                if (h.heard.isBlank() || h.translation.isBlank()) say("الصوت ما وضح، قرّب الهاتف من فمك واحچي مرة ثانية")
+                else { remember(lang, h.heard, h.translation); onResult(h) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: GeminiVoice.KeyException) {
+                say("مفتاح Gemini غلط أو مو مفعّل")
+            } catch (e: GeminiVoice.QuotaException) {
+                say("خلصت الحصة المجانية هسه، جرّب بعد شوية")
+            } catch (_: Exception) {
+                say("ما گدرت أوصل لـ Gemini، تأكد من الإنترنت")
+            } finally {
+                hearingOwner = null
+            }
+        }
+    }
+
     fun mainMic() {
+        // smart mode, or a smart recording already running (so a second tap stops it)
+        if (smartHearingReady() || recJob?.isActive == true) {
+            val lang = from
+            smartListen(lang, "main") { h ->
+                input = h.heard; output = h.translation; engine = "Gemini ذكي"; provisional = false; error = null
+                addHistory(h.heard, h.translation, lang)
+                if (store.autoSpeak) speak(h.translation, lang.other)
+            }
+            return
+        }
         if (listeningOwner == "main") { listener.stop(); return }
         speaker.stop()
         val lang = from
@@ -117,6 +189,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun convMic(lang: Lang) {
         val owner = "conv-" + lang.code
+        if (smartHearingReady() || recJob?.isActive == true) {
+            smartListen(lang, owner) { h ->
+                val other = lang.other
+                setSide(lang, ConvSide(if (lang == Lang.AR) "أنت حچيت:" else "شما گفتید:", h.heard))
+                setSide(other, ConvSide(if (other == Lang.FA) "طرف مقابل می‌گوید:" else "الطرف الثاني يگول:", h.translation))
+                lastSpoken[other] = h.translation
+                addHistory(h.heard, h.translation, lang)
+                speak(h.translation, other) // the other person always hears it
+            }
+            return
+        }
         if (listeningOwner == owner) { listener.stop(); return }
         speaker.stop()
         listener.start(lang, owner, object : Listener.Callbacks {
@@ -141,10 +224,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun convTranslate(lang: Lang, text: String, partial: Boolean) {
         setSide(lang, ConvSide(if (lang == Lang.AR) "أنت حچيت:" else "شما گفتید:", text, partial))
         try {
-            val r = translator.translate(text, lang)
+            val r = translator.translate(text, lang, smart = !partial && smartReady(), context = turns.toList())
             val other = lang.other
             setSide(other, ConvSide(if (other == Lang.FA) "طرف مقابل می‌گوید:" else "الطرف الثاني يگول:", r.text, partial))
             if (!partial) {
+                remember(lang, text, r.text)
                 lastSpoken[other] = r.text
                 addHistory(text, r.text, lang)
                 speak(r.text, other) // the other person always hears it
@@ -213,6 +297,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun changeLoud(v: Boolean) { loud = v; store.loud = v }
     fun changeSlow(v: Boolean) { slow = v; store.slow = v }
     fun changeLive(v: Boolean) { live = v; store.live = v }
+    var smart by mutableStateOf(store.smart); private set
+    var smartHearing by mutableStateOf(store.smartHearing); private set
+    fun changeSmart(v: Boolean) { smart = v; store.smart = v }
+    fun changeSmartHearing(v: Boolean) { smartHearing = v; store.smartHearing = v }
 
     // ---------- AI voice (Gemini) ----------
     var hasKey by mutableStateOf(store.geminiKey != null); private set
@@ -332,7 +420,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { delay(1500); checkUpdate(false) }
     }
 
-    fun stopAll() { listener.cancel(); listeningOwner = null; stopSpeaking() }
+    fun stopAll() { listener.cancel(); recJob?.cancel(); recorder?.stop(); listeningOwner = null; hearingOwner = null; micLevel = 0f; stopSpeaking() }
 
     override fun onCleared() { listener.cancel(); speaker.release() }
 }

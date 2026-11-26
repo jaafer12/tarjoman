@@ -1,7 +1,7 @@
 [versions]
 # ---- App version: changed by tools/release_android.py ----
-appVersionName = "2.0.0"
-appVersionCode = "1"
+appVersionName = "2.1.0"
+appVersionCode = "2"
 
 minSdk = "26"
 compileSdk = "37"

@@ -176,7 +176,7 @@ fun SettingsDialog(vm: AppViewModel) {
 @Composable
 private fun AiVoiceSection(vm: AppViewModel) {
     val c = MaterialTheme.colorScheme
-    Text("صوت فارسي بالذكاء الاصطناعي (Gemini)", fontWeight = FontWeight.Bold)
+    Text("الذكاء الاصطناعي (Gemini)", fontWeight = FontWeight.Bold)
     if (!vm.hasKey) {
         var key by remember { mutableStateOf("") }
         Text(
@@ -198,6 +198,8 @@ private fun AiVoiceSection(vm: AppViewModel) {
         if (vm.voiceTesting) "يجرّب الصوت…" else "المفتاح محفوظ ✓ الترجمة الفارسية تنقرى بصوت طبيعي، وكل جملة تنحفظ وتنعاد بدون نت.",
         fontSize = 13.sp, color = c.onSurfaceVariant,
     )
+    SwitchRow("ترجمة ذكية تفهم المعنى", "تفهم اللهجة العراقية وتترجم مثل مترجم حقيقي، مو كلمة بكلمة", vm.smart, vm::changeSmart)
+    SwitchRow("التقاط ذكي للصوت", "Gemini يسمع كلامك نفسه: أدق بكثير ويا اللهجة العراقية. يوقف لحاله لمن تسكت", vm.smartHearing, vm::changeSmartHearing)
     Row(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("الصوت:", fontSize = 14.sp)
         Pill("امرأة", !vm.maleVoice) { vm.changeMaleVoice(false) }

@@ -119,7 +119,7 @@ fun TranslateScreen(vm: AppViewModel, withMic: WithMic) {
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            if (vm.listeningOwner == "main") "● يسمع… احچي هسه" else "",
+                            if (vm.listeningOwner == "main") "● يسمع… احچي، ويوقف لحاله لمن تسكت" else if (vm.hearingOwner == "main") "يفهم كلامك ويترجم المعنى…" else "",
                             color = c.error, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f),
                         )
                         if (vm.input.isNotEmpty()) TextButton(onClick = vm::clearInput) { Text("مسح") }
@@ -180,10 +180,10 @@ fun TranslateScreen(vm: AppViewModel, withMic: WithMic) {
 
         // microphone
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            MicButton(listening = vm.listeningOwner == "main", size = 78) { withMic { vm.mainMic() } }
+            MicButton(listening = vm.listeningOwner == "main", size = 78, level = vm.micLevel, busy = vm.hearingOwner == "main") { withMic { vm.mainMic() } }
             Spacer(Modifier.height(4.dp))
             Text(
-                if (vm.listeningOwner == "main") "اضغط مرة ثانية حتى توقف" else if (vm.from == Lang.AR) "احچي بالعربي" else "فارسی صحبت کنید",
+                if (vm.listeningOwner == "main") "اضغط إذا خلصت حچي" else if (vm.hearingOwner == "main") "يترجم…" else if (vm.from == Lang.AR) "احچي بالعربي" else "فارسی صحبت کنید",
                 fontSize = 13.sp, color = c.onSurfaceVariant,
             )
         }
@@ -224,19 +224,19 @@ fun Dots() {
 }
 
 @Composable
-fun MicButton(listening: Boolean, size: Int, onClick: () -> Unit) {
+fun MicButton(listening: Boolean, size: Int, level: Float = 0f, busy: Boolean = false, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val t = rememberInfiniteTransition(label = "pulse")
     val s by t.animateFloat(1f, 1.35f, infiniteRepeatable(tween(900), RepeatMode.Restart), label = "s")
     val alpha by t.animateFloat(.45f, 0f, infiniteRepeatable(tween(900), RepeatMode.Restart), label = "al")
     Box(contentAlignment = Alignment.Center) {
-        if (listening) Box(Modifier.size(size.dp).scale(s).clip(CircleShape).background(Saffron.copy(alpha = alpha)))
+        if (listening) Box(Modifier.size(size.dp).scale(s + level * 0.6f).clip(CircleShape).background(Saffron.copy(alpha = alpha + level * 0.3f)))
         Surface(
             onClick = onClick, shape = CircleShape, shadowElevation = 8.dp,
             color = if (listening) Saffron else c.primary, contentColor = if (listening) Color(0xFF2B1A00) else c.onPrimary,
             modifier = Modifier.size(size.dp),
         ) {
-            Box(contentAlignment = Alignment.Center) { Icon(if (listening) Ic.Stop else Ic.Mic, "المايك", Modifier.size((size * 0.42).dp)) }
+            Box(contentAlignment = Alignment.Center) { if (busy) Dots() else Icon(if (listening) Ic.Stop else Ic.Mic, "المايك", Modifier.size((size * 0.42).dp)) }
         }
     }
 }
@@ -262,6 +262,7 @@ private fun ConvHalf(
     var typing by rememberSaveable { mutableStateOf(false) }
     var text by rememberSaveable { mutableStateOf("") }
     val listening = vm.listeningOwner == "conv-" + lang.code
+    val thinking = vm.hearingOwner == "conv-" + lang.code
     Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, color = c.primary, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, modifier = Modifier.weight(1f))
@@ -298,7 +299,14 @@ private fun ConvHalf(
             ) {
                 Icon(if (listening) Ic.Stop else Ic.Mic, null)
                 Spacer(Modifier.width(8.dp))
-                Text(if (listening) (if (lang == Lang.FA) "گوش می‌دهم…" else "يسمع…") else micLabel, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    when {
+                        thinking -> if (lang == Lang.FA) "در حال ترجمه…" else "يترجم…"
+                        listening -> if (lang == Lang.FA) "گوش می‌دهم… (تمام شد؟ بزنید)" else "يسمع… (اضغط إذا خلصت)"
+                        else -> micLabel
+                    },
+                    fontSize = 17.sp, fontWeight = FontWeight.ExtraBold,
+                )
             }
             Surface(onClick = { typing = !typing }, shape = CircleShape, color = c.primaryContainer, contentColor = c.primary, modifier = Modifier.size(52.dp)) {
                 Box(contentAlignment = Alignment.Center) { Icon(Ic.Keyboard, "كيبورد") }
