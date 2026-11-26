@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>ترجمان</title>
+<meta name="description" content="مترجم فوري عربي ⇄ فارسي للسفر إلى إيران">
+<meta name="theme-color" content="#0b7f83" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0a1517" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;700;800&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div class="app">
+
+  <!-- App bar -->
+  <header class="appbar">
+    <div class="brand">
+      <img src="icons/icon-192.png" alt="" width="34" height="34">
+      <div>
+        <h1>ترجمان</h1>
+        <button class="ver" id="verChip" type="button" aria-label="ما الجديد">v<span id="verText">—</span></button>
+      </div>
+    </div>
+    <div class="appbar-actions">
+      <span class="net" id="net" hidden>بدون إنترنت</span>
+      <button class="icon-btn" id="btnUpdate" type="button" aria-label="تحقق من التحديث" title="تحقق من التحديث">
+        <svg viewBox="0 0 24 24"><path d="M12 4a8 8 0 0 1 7.4 5H17v2h6V5h-2v2.3A10 10 0 0 0 2 12h2a8 8 0 0 1 8-8Zm8 8a8 8 0 0 1-15.4 3H7v-2H1v6h2v-2.3A10 10 0 0 0 22 12h-2Z"/></svg>
+        <i class="dot" id="updDot" hidden></i>
+      </button>
+      <button class="icon-btn" id="btnSettings" type="button" aria-label="الإعدادات" title="الإعدادات">
+        <svg viewBox="0 0 24 24"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.5 7.5 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.5 7.5 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.5 7.5 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.5 7.5 0 0 0 1.7-1l2.5 1 2-3.5L19.4 13ZM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z" transform="translate(-1 0)"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="screens">
+
+    <!-- ========== Translate ========== -->
+    <section class="screen" id="scr-translate" data-screen="translate">
+      <div class="langbar">
+        <button class="lang" id="langSrc" type="button">العربية</button>
+        <button class="swap" id="btnSwap" type="button" aria-label="بدّل اللغات">
+          <svg viewBox="0 0 24 24"><path d="M7 7h11l-3-3 1.4-1.4L21.8 8l-5.4 5.4L15 12l3-3H7V7Zm10 10H6l3 3-1.4 1.4L2.2 16l5.4-5.4L9 12l-3 3h11v2Z"/></svg>
+        </button>
+        <button class="lang" id="langTgt" type="button">فارسی</button>
+      </div>
+
+      <div class="panel src-panel">
+        <textarea id="src" rows="3" placeholder="اكتب أو اضغط المايك واحچي…" autocomplete="off" spellcheck="false"></textarea>
+        <div class="panel-foot">
+          <span class="hint" id="srcHint"></span>
+          <button class="chip-btn" id="btnClear" type="button" hidden>مسح</button>
+        </div>
+      </div>
+
+      <div class="panel out-panel" aria-live="polite">
+        <div class="out-head">
+          <span class="out-lang" id="outLang">فارسی</span>
+          <span class="busy" id="busy" hidden><i></i><i></i><i></i></span>
+          <span class="engine" id="engine"></span>
+        </div>
+        <div class="out" id="out"><span class="placeholder">الترجمة تظهر هنا فوراً</span></div>
+        <div class="out-actions">
+          <button class="act" id="actSpeak" type="button" disabled><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4ZM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6Z"/></svg><span>اسمع</span></button>
+          <button class="act" id="actShow" type="button" disabled><svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4V4Zm10 0h6v6h-2V6h-4V4ZM4 14h2v4h4v2H4v-6Zm14 0h2v6h-6v-2h4v-4Z"/></svg><span>كبّر</span></button>
+          <button class="act" id="actCopy" type="button" disabled><svg viewBox="0 0 24 24"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1Zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Zm0 16H8V7h11v14Z"/></svg><span>نسخ</span></button>
+          <button class="act" id="actFav" type="button" disabled><svg viewBox="0 0 24 24"><path d="m12 17.3 6.2 3.7-1.7-7 5.5-4.8-7.2-.6L12 2 9.2 8.6 2 9.2l5.5 4.8-1.7 7L12 17.3Z"/></svg><span>حفظ</span></button>
+        </div>
+      </div>
+
+      <div class="quick">
+        <div class="quick-title">عبارات سريعة</div>
+        <div class="quick-row" id="quickRow"></div>
+      </div>
+
+      <div class="fab-wrap">
+        <button class="fab" id="fab" type="button" aria-label="اضغط واحچي">
+          <span class="ring"></span>
+          <svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12h-2Z"/></svg>
+        </button>
+        <div class="fab-label" id="fabLabel">احچي بالعربي</div>
+      </div>
+    </section>
+
+    <!-- ========== Conversation ========== -->
+    <section class="screen conv" id="scr-conv" data-screen="conv" hidden>
+      <div class="half them" dir="rtl">
+        <div class="half-head"><span class="who">طرف مقابل · فارسی</span>
+          <button class="mini" data-replay="fa" type="button" aria-label="پخش دوباره"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4Z"/></svg></button>
+        </div>
+        <div class="half-body">
+          <div class="orig" id="themOrig"></div>
+          <div class="trans" id="themTrans" lang="fa">سلام! برای صحبت، دکمه را بزنید</div>
+        </div>
+        <div class="half-foot">
+          <button class="conv-mic" data-conv="fa" type="button"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12h-2Z"/></svg><span>صحبت کنید</span></button>
+          <button class="mini kb" data-kb="fa" type="button" aria-label="کیبورد"><svg viewBox="0 0 24 24"><path d="M20 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Zm-9 3h2v2h-2V8Zm0 3h2v2h-2v-2ZM8 8h2v2H8V8Zm0 3h2v2H8v-2Zm-1 2H5v-2h2v2Zm0-3H5V8h2v2Zm9 7H8v-2h8v2Zm0-4h-2v-2h2v2Zm0-3h-2V8h2v2Zm3 3h-2v-2h2v2Zm0-3h-2V8h2v2Z"/></svg></button>
+        </div>
+        <form class="kb-row" data-kbform="fa" hidden><input type="text" dir="rtl" placeholder="اینجا بنویسید…" id="kbFa"><button type="submit">ترجمه</button></form>
+      </div>
+      <div class="divider"><span>ترجمان</span></div>
+      <div class="half me">
+        <div class="half-head"><span class="who">أنا · العربية</span>
+          <button class="mini" data-replay="ar" type="button" aria-label="اسمع مرة ثانية"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4Z"/></svg></button>
+        </div>
+        <div class="half-body">
+          <div class="orig" id="meOrig"></div>
+          <div class="trans" id="meTrans">اضغط المايك واحچي، الترجمة تطلع للطرف الثاني بالمقلوب حتى يقراها</div>
+        </div>
+        <div class="half-foot">
+          <button class="conv-mic" data-conv="ar" type="button"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12h-2Z"/></svg><span>احچي</span></button>
+          <button class="mini kb" data-kb="ar" type="button" aria-label="كيبورد"><svg viewBox="0 0 24 24"><path d="M20 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Zm-9 3h2v2h-2V8Zm0 3h2v2h-2v-2ZM8 8h2v2H8V8Zm0 3h2v2H8v-2Zm-1 2H5v-2h2v2Zm0-3H5V8h2v2Zm9 7H8v-2h8v2Zm0-4h-2v-2h2v2Zm0-3h-2V8h2v2Zm3 3h-2v-2h2v2Zm0-3h-2V8h2v2Z"/></svg></button>
+        </div>
+        <form class="kb-row" data-kbform="ar" hidden><input type="text" dir="rtl" placeholder="اكتب هنا…" id="kbAr"><button type="submit">ترجم</button></form>
+      </div>
+    </section>
+
+    <!-- ========== Phrases ========== -->
+    <section class="screen" id="scr-phrases" data-screen="phrases" hidden>
+      <div class="search">
+        <svg viewBox="0 0 24 24"><path d="M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 14 15.5l.3.3v.8l5 5 1.5-1.5-5-5Zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Z"/></svg>
+        <input id="phraseSearch" type="search" placeholder="دوّر على عبارة…">
+      </div>
+      <div class="chips" id="cats"></div>
+      <div class="list" id="phraseList"></div>
+      <p class="note">العبارات تشتغل بدون إنترنت. اضغط على أي عبارة حتى تكبر وتنقرى للطرف الثاني.</p>
+    </section>
+
+    <!-- ========== History ========== -->
+    <section class="screen" id="scr-history" data-screen="history" hidden>
+      <div class="chips" id="histTabs">
+        <button type="button" data-h="all" aria-pressed="true">الكل</button>
+        <button type="button" data-h="fav" aria-pressed="false">المحفوظة</button>
+      </div>
+      <div class="list" id="histList"></div>
+      <div class="empty" id="histEmpty">
+        <svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 2 4.9l-1.4 1.4A9 9 0 1 0 13 3Zm-1 5v5l4.3 2.5.7-1.2-3.5-2.1V8H12Z"/></svg>
+        <p>ماكو ترجمات بعد. كل شي تترجمه ينحفظ هنا ويشتغل حتى بدون إنترنت.</p>
+      </div>
+      <div class="danger-row" id="histClearRow" hidden>
+        <button class="chip-btn" id="histClear" type="button">مسح السجل</button>
+        <span id="histConfirm" hidden>متأكد؟ <button class="chip-btn danger" id="histYes" type="button">إي، امسح</button> <button class="chip-btn" id="histNo" type="button">لا</button></span>
+      </div>
+    </section>
+  </main>
+
+  <!-- Bottom navigation -->
+  <nav class="tabbar" aria-label="الأقسام">
+    <button type="button" data-go="translate" aria-current="page"><svg viewBox="0 0 24 24"><path d="m12.9 15.1-2.6-2.5v-.1A17.5 17.5 0 0 0 14 6h3V4h-7V2H8v2H1v2h11.2A15.8 15.8 0 0 1 9 11.4 15.6 15.6 0 0 1 6.7 8H4.7a17.6 17.6 0 0 0 3 4.5l-5.1 5 1.4 1.4 5-5 3.1 3.1.8-1.9ZM18.5 10h-2L12 22h2l1.1-3h4.8l1.1 3h2l-4.5-12Zm-2.6 7 1.6-4.3 1.6 4.3h-3.2Z"/></svg><span>ترجمة</span></button>
+    <button type="button" data-go="conv"><svg viewBox="0 0 24 24"><path d="M21 6h-2v9H6v2a1 1 0 0 0 1 1h11l4 4V7a1 1 0 0 0-1-1Zm-4 6V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v14l4-4h10a1 1 0 0 0 1-1Z"/></svg><span>محادثة</span></button>
+    <button type="button" data-go="phrases"><svg viewBox="0 0 24 24"><path d="M18 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2ZM6 4h5v8l-2.5-1.5L6 12V4Z"/></svg><span>عبارات</span></button>
+    <button type="button" data-go="history"><svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 2 4.9l-1.4 1.4A9 9 0 1 0 13 3Zm-1 5v5l4.3 2.5.7-1.2-3.5-2.1V8H12Z"/></svg><span>السجل</span></button>
+  </nav>
+</div>
+
+<!-- Update snackbar -->
+<div class="snack" id="snack" role="status" hidden>
+  <div class="snack-text">
+    <b id="snackTitle">تحديث جديد متوفر</b>
+    <span id="snackSub"></span>
+  </div>
+  <button class="snack-btn" id="snackAction" type="button">حدّث الآن</button>
+  <button class="snack-x" id="snackClose" type="button" aria-label="إغلاق">×</button>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast" role="status" hidden></div>
+
+<!-- What's new -->
+<dialog class="sheet" id="dlgNews">
+  <div class="sheet-handle"></div>
+  <div class="news-hero">
+    <img src="icons/icon-192.png" alt="" width="56" height="56">
+    <div><h2>ما الجديد</h2><p class="muted">ترجمان <span id="newsVer"></span></p></div>
+  </div>
+  <div id="newsList" class="news-list"></div>
+  <button class="primary" type="button" data-close>تمام</button>
+</dialog>
+
+<!-- Settings -->
+<dialog class="sheet" id="dlgSettings">
+  <div class="sheet-handle"></div>
+  <h2>الإعدادات</h2>
+  <div class="set-list">
+    <label class="set"><span><b>نطق الترجمة تلقائياً</b><small>بعد ما تخلص حچي، يقرا الترجمة بصوت</small></span><input type="checkbox" id="setAutoSpeak" class="switch"></label>
+    <label class="set"><span><b>ترجمة فورية أثناء الكتابة</b><small>يترجم وأنت تكتب بدون ما تضغط زر</small></span><input type="checkbox" id="setLive" class="switch"></label>
+    <div class="set"><span><b>حجم الخط</b></span>
+      <div class="seg" id="setSize"><button type="button" data-v="0.9">صغير</button><button type="button" data-v="1">عادي</button><button type="button" data-v="1.2">كبير</button></div></div>
+    <div class="set"><span><b>المظهر</b></span>
+      <div class="seg" id="setTheme"><button type="button" data-v="system">تلقائي</button><button type="button" data-v="light">فاتح</button><button type="button" data-v="dark">داكن</button></div></div>
+    <div class="set"><span><b>الإصدار</b><small id="setVer"></small></span><button class="chip-btn" id="setCheck" type="button">تحقق من التحديث</button></div>
+    <div class="set"><span><b>ما الجديد</b><small>كل التغييرات بكل إصدار</small></span><button class="chip-btn" id="setNews" type="button">عرض</button></div>
+    <div class="set"><span><b>تثبيت على الشاشة الرئيسية</b><small id="installHint">من قائمة Chrome ← «إضافة إلى الشاشة الرئيسية»</small></span><button class="chip-btn" id="btnInstall" type="button" hidden>ثبّت</button></div>
+  </div>
+  <p class="muted small">الترجمة تستخدم Google Translate عبر الإنترنت. العبارات الجاهزة والترجمات السابقة تشتغل بدون إنترنت.</p>
+  <button class="primary" type="button" data-close>تم</button>
+</dialog>
+
+<!-- Fullscreen show -->
+<dialog class="show" id="dlgShow">
+  <div class="show-lang" id="showLang"></div>
+  <div class="show-text" id="showText"></div>
+  <div class="show-orig" id="showOrig"></div>
+  <div class="show-actions">
+    <button type="button" id="showSpeak"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4Z"/></svg>اسمع</button>
+    <button type="button" id="showFlip">اقلب الشاشة</button>
+    <button type="button" data-close>رجوع</button>
+  </div>
+</dialog>
+
+<script src="js/version.js"></script>
+<script src="js/phrases.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
