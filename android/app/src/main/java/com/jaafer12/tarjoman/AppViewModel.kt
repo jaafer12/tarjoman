@@ -149,6 +149,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (wav == null) { say("ما سمعت شي، احچي بعد ما تضغط المايك"); return@launch }
             runCatching { lastRecording.writeBytes(wav); hasRecording = true }
+            hearAndTranslate(wav, lang, owner, key, onDraft, onFinal)
+        }
+    }
+
+    /** The accurate path: two models hear the recording, then Gemini translates the sure words. */
+    private suspend fun hearAndTranslate(
+        wav: ByteArray, lang: Lang, owner: String, key: String,
+        onDraft: (heard: String, translation: String) -> Unit,
+        onFinal: (heard: String, translation: String) -> Unit,
+    ) {
+        run {
             hearingOwner = owner
             hearingStage = if (lang == Lang.AR) "يكتب كلامك…" else "در حال نوشتن…"
             try {
@@ -197,19 +208,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         speakJob = viewModelScope.launch { speaker.playFile(lastRecording) }
     }
 
+    private fun mainDraft(heard: String, t: String) { input = heard; output = t; engine = "مسودة…"; provisional = true; error = null }
+    private fun mainFinal(lang: Lang, heard: String, t: String) {
+        input = heard; output = t; engine = "Gemini ذكي"; provisional = false; error = null
+        addHistory(heard, t, lang)
+        if (store.autoSpeak) speak(t, lang.other)
+    }
+
     fun mainMic() {
+        // live voice interpreting: tap again = "done talking", translate now
+        if (liveOwner == "main") { interp?.endTurn(); return }
+        if (liveOwner != null) { stopLive(); return }
+        if (liveReady() && recJob?.isActive != true && hearingOwner == null) { startLive("main", continuous = false); return }
         // smart mode, or a smart recording already running (so a second tap stops it)
         if (smartHearingReady() || recJob?.isActive == true) {
             val lang = from
-            smartListen(
-                lang, "main",
-                onDraft = { heard, t -> input = heard; output = t; engine = "مسودة…"; provisional = true; error = null },
-                onFinal = { heard, t ->
-                    input = heard; output = t; engine = "Gemini ذكي"; provisional = false; error = null
-                    addHistory(heard, t, lang)
-                    if (store.autoSpeak) speak(t, lang.other)
-                },
-            )
+            smartListen(lang, "main", onDraft = ::mainDraft, onFinal = { heard, t -> mainFinal(lang, heard, t) })
             return
         }
         if (listeningOwner == "main") { listener.stop(); return }
@@ -235,22 +249,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var convJob: Job? = null
     private val lastSpoken = mutableMapOf<Lang, String>()
 
+    private fun mine(lang: Lang) = if (lang == Lang.AR) "أنت حچيت:" else "شما گفتید:"
+    private fun theirs(other: Lang) = if (other == Lang.FA) "طرف مقابل می‌گوید:" else "الطرف الثاني يگول:"
+    private fun convDraft(lang: Lang, heard: String, t: String) {
+        setSide(lang, ConvSide(mine(lang), heard, true)); setSide(lang.other, ConvSide(theirs(lang.other), t, true))
+    }
+    private fun convFinal(lang: Lang, heard: String, t: String, spoken: Boolean = false) {
+        setSide(lang, ConvSide(mine(lang), heard)); setSide(lang.other, ConvSide(theirs(lang.other), t))
+        lastSpoken[lang.other] = t
+        addHistory(heard, t, lang)
+        if (!spoken) speak(t, lang.other) // the other person always hears it
+    }
+
     fun convMic(lang: Lang) {
         val owner = "conv-" + lang.code
+        if (liveOwner == owner) { interp?.endTurn(); return }
+        if (liveOwner != null) { stopLive(); return }
+        if (liveReady() && recJob?.isActive != true && hearingOwner == null) { startLive(owner, continuous = false); return }
         if (smartHearingReady() || recJob?.isActive == true) {
-            val other = lang.other
-            val mine = if (lang == Lang.AR) "أنت حچيت:" else "شما گفتید:"
-            val theirs = if (other == Lang.FA) "طرف مقابل می‌گوید:" else "الطرف الثاني يگول:"
-            smartListen(
-                lang, owner,
-                onDraft = { heard, t -> setSide(lang, ConvSide(mine, heard, true)); setSide(other, ConvSide(theirs, t, true)) },
-                onFinal = { heard, t ->
-                    setSide(lang, ConvSide(mine, heard)); setSide(other, ConvSide(theirs, t))
-                    lastSpoken[other] = t
-                    addHistory(heard, t, lang)
-                    speak(t, other) // the other person always hears it
-                },
-            )
+            smartListen(lang, owner, onDraft = { h, t -> convDraft(lang, h, t) }, onFinal = { h, t -> convFinal(lang, h, t) })
             return
         }
         if (listeningOwner == owner) { listener.stop(); return }
@@ -294,6 +311,172 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun replay(lang: Lang) { lastSpoken[lang]?.let { speak(it, lang) } }
+
+    // ---------- live voice interpreting (Gemini Live) ----------
+    // The phone streams the mic; Gemini speaks the translation ~1 s after the speaker stops.
+    // "main" / "conv-xx" = one turn from a mic button; "hands" = hands-free conversation, turn after turn.
+    private var interp: LiveInterpreter? = null
+    var liveOwner by mutableStateOf<String?>(null); private set
+    var liveState by mutableStateOf<LiveInterpreter.State?>(null); private set
+    val handsFree: Boolean get() = liveOwner == "hands"
+    /** Language and audio of the last live turn, for "redo accurately". */
+    private var lastLive: Pair<Lang, ByteArray>? = null
+    var canRedo by mutableStateOf(false); private set
+
+    private fun liveReady() = store.geminiKey != null && store.liveVoice && getApplication<Application>().isOnline()
+
+    private fun startLive(owner: String, continuous: Boolean) {
+        val key = store.geminiKey ?: return
+        listener.cancel(); recorder?.stop(); stopSpeaking()
+        replies = emptyList()
+        liveOwner = owner
+        liveState = LiveInterpreter.State.CONNECTING
+        lateinit var li: LiveInterpreter
+        li = LiveInterpreter(getApplication(), key, store, continuous, object : LiveInterpreter.Events {
+            override fun onState(state: LiveInterpreter.State) {
+                if (interp !== li) return
+                liveState = state
+                if (state == LiveInterpreter.State.CLOSED) { interp = null; liveOwner = null; liveState = null; micLevel = 0f }
+            }
+            override fun onLevel(level: Float) { if (interp === li) micLevel = level }
+            override fun onProgress(heard: String, said: String) { if (interp === li) liveProgress(owner, heard, said) }
+            override fun onTurn(heard: String, said: String, from: Lang, wav: ByteArray?) { liveTurn(owner, heard, said, from, wav) }
+            override fun onError(message: String) = say(message)
+        }, externalSpeaking = { speaker.speaking.value })
+        interp = li
+        li.start()
+    }
+
+    fun stopLive() { interp?.stop() }
+
+    /** Hands-free conversation: put the phone between you; it hears who speaks, translates and listens again. */
+    fun toggleHandsFree() {
+        if (handsFree) { stopLive(); return }
+        stopLive()
+        if (!liveReady()) {
+            say(
+                when {
+                    store.geminiKey == null -> "المحادثة بدون أزرار تحتاج مفتاح Gemini من الإعدادات"
+                    !store.liveVoice -> "شغّل «ترجمة صوتية فورية» من الإعدادات"
+                    else -> "ماكو إنترنت"
+                },
+            )
+            return
+        }
+        startLive("hands", continuous = true)
+    }
+
+    private fun liveProgress(owner: String, heard: String, said: String) {
+        if (replies.isNotEmpty()) replies = emptyList()
+        // Someone is already speaking again: a late correction of the old sentence would only confuse.
+        if (verifyJob?.isActive == true) { verifyJob?.cancel(); verifying = false }
+        val from = LiveInterpreter.spokenLang(heard, said)
+        if (owner == "main") {
+            input = heard; output = said; engine = "مباشر"; provisional = true; error = null
+        } else {
+            setSide(from, ConvSide(mine(from), heard, true))
+            if (said.isNotEmpty()) setSide(from.other, ConvSide(theirs(from.other), said, true))
+        }
+    }
+
+    private fun liveTurn(owner: String, heard: String, said: String, from: Lang, wav: ByteArray?) {
+        val h = heard.ifBlank { "…" }
+        if (wav != null) { lastLive = from to wav; canRedo = true; runCatching { lastRecording.writeBytes(wav); hasRecording = true } }
+        // Rarely the live voice answers in English: redo that turn with the accurate hearing instead.
+        val latin = said.count { it in 'A'..'Z' || it in 'a'..'z' }
+        if (latin > said.count { it in '؀'..'ۿ' }) {
+            if (wav != null) { say("الترجمة الفورية طلعت غلط، يعيدها بدقة…"); redoAccurate(conv = owner != "main") }
+            return
+        }
+        remember(from, h, said)
+        if (owner == "main") {
+            changeFrom(from)
+            input = h; output = said; engine = "Gemini مباشر"; provisional = false; error = null
+            addHistory(h, said, from)
+            lastSpoken[from.other] = said
+        } else {
+            convFinal(from, h, said, spoken = true)
+        }
+        if (from == Lang.FA) loadReplies()
+        if (wav != null) verifyLive(owner, from, wav, said)
+    }
+
+    // ---------- automatic check of live translations ----------
+    // The live voice is fast but hears less exactly. In the background the accurate model re-hears the same
+    // recording (~10 s) and compares the meaning, names and numbers; if wrong, the correction is shown and spoken.
+    var verifying by mutableStateOf(false); private set
+    private var verifyJob: Job? = null
+
+    private fun verifyLive(owner: String, from: Lang, wav: ByteArray, live: String) {
+        val key = store.geminiKey ?: return
+        if (!store.liveCheck) return
+        verifyJob?.cancel()
+        verifyJob = viewModelScope.launch {
+            verifying = true
+            try {
+                val sure = runCatching { withTimeout(30_000) { GeminiSmart.transcribe(wav, from, key, GeminiSmart.HEAR_ACCURATE) } }.getOrNull()
+                if (sure.isNullOrBlank()) return@launch
+                val fixed = try { GeminiSmart.check(sure, live, from, key, store.names) } catch (e: CancellationException) { throw e } catch (_: Exception) { return@launch }
+                if (fixed == null) { // right: say so quietly
+                    if (owner == "main" && output == live) { input = sure; engine = "Gemini مباشر ✓ متأكد" }
+                    else if (owner != "main") setSide(from, ConvSide(mine(from) + " ✓", sure))
+                    return@launch
+                }
+                remember(from, sure, fixed)
+                addHistory(sure, fixed, from)
+                lastSpoken[from.other] = fixed
+                canRedo = false
+                if (owner == "main") { input = sure; output = fixed; engine = "تصحيح تلقائي"; provisional = false }
+                else { setSide(from, ConvSide(mine(from), sure)); setSide(from.other, ConvSide(if (from.other == Lang.FA) "اصلاح شد:" else "تصحيح:", fixed)) }
+                say("الترجمة الفورية كان بيها غلط، انقرى التصحيح")
+                speak((if (from.other == Lang.FA) "ببخشید، درستش اینه: " else "عفواً، التصحيح: ") + fixed, from.other)
+                if (from == Lang.FA) loadReplies()
+            } finally {
+                verifying = false
+            }
+        }
+    }
+
+    /** Runs the last live turn through the slow, accurate hearing (for prices and names that matter). */
+    fun redoAccurate(conv: Boolean) {
+        val (lang, wav) = lastLive ?: return
+        val key = store.geminiKey ?: return
+        if (hearingOwner != null) return
+        if (!handsFree) stopLive() // hands-free keeps listening; the mic is muted while the answer plays
+        stopSpeaking()
+        canRedo = false
+        val owner = if (conv) "conv-" + lang.code else "main"
+        recJob = viewModelScope.launch {
+            if (conv) hearAndTranslate(wav, lang, owner, key, { h, t -> convDraft(lang, h, t) }, { h, t -> convFinal(lang, h, t) })
+            else { changeFrom(lang); hearAndTranslate(wav, lang, owner, key, ::mainDraft) { h, t -> mainFinal(lang, h, t) } }
+        }
+    }
+
+    // ---------- quick replies ----------
+    var replies by mutableStateOf<List<GeminiSmart.Reply>>(emptyList()); private set
+    private var repliesJob: Job? = null
+
+    private fun loadReplies() {
+        val key = store.geminiKey ?: return
+        if (!store.quickReplies) return
+        repliesJob?.cancel()
+        repliesJob = viewModelScope.launch {
+            replies = runCatching { GeminiSmart.replies(turns.toList(), key) }.getOrDefault(emptyList())
+        }
+    }
+
+    /** The traveller taps a suggested reply: the Iranian hears it in Persian. */
+    fun sayReply(r: GeminiSmart.Reply) {
+        replies = emptyList()
+        remember(Lang.AR, r.ar, r.fa)
+        addHistory(r.ar, r.fa, Lang.AR)
+        lastSpoken[Lang.FA] = r.fa
+        setSide(Lang.AR, ConvSide(mine(Lang.AR), r.ar)); setSide(Lang.FA, ConvSide(theirs(Lang.FA), r.fa))
+        changeFrom(Lang.AR); input = r.ar; output = r.fa; engine = "رد سريع"; provisional = false; error = null
+        speak(r.fa, Lang.FA)
+    }
+
+    fun dismissReplies() { repliesJob?.cancel(); replies = emptyList() }
 
     // ---------- speech out ----------
     fun speak(text: String, lang: Lang) {
@@ -354,6 +537,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var smartHearing by mutableStateOf(store.smartHearing); private set
     fun changeSmart(v: Boolean) { smart = v; store.smart = v }
     fun changeSmartHearing(v: Boolean) { smartHearing = v; store.smartHearing = v }
+    var liveVoice by mutableStateOf(store.liveVoice); private set
+    var quickReplies by mutableStateOf(store.quickReplies); private set
+    var liveCheck by mutableStateOf(store.liveCheck); private set
+    fun changeLiveCheck(v: Boolean) { liveCheck = v; store.liveCheck = v; if (!v) verifyJob?.cancel() }
+    fun changeLiveVoice(v: Boolean) { liveVoice = v; store.liveVoice = v; if (!v) stopLive() }
+    fun changeQuickReplies(v: Boolean) { quickReplies = v; store.quickReplies = v; if (!v) dismissReplies() }
+    val names: String get() = store.names.joinToString("\n")
+    fun changeNames(text: String) { store.names = text.split('\n', '،', ',').map { it.trim() }.filter { it.isNotEmpty() } }
 
     // ---------- AI voice (Gemini) ----------
     var hasKey by mutableStateOf(store.geminiKey != null); private set
@@ -473,7 +664,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { delay(1500); checkUpdate(false) }
     }
 
-    fun stopAll() { listener.cancel(); recJob?.cancel(); recorder?.stop(); listeningOwner = null; hearingOwner = null; micLevel = 0f; stopSpeaking() }
+    fun stopAll() { stopLive(); listener.cancel(); recJob?.cancel(); recorder?.stop(); listeningOwner = null; hearingOwner = null; micLevel = 0f; stopSpeaking() }
 
-    override fun onCleared() { listener.cancel(); speaker.release() }
+    override fun onCleared() { stopLive(); listener.cancel(); speaker.release() }
 }

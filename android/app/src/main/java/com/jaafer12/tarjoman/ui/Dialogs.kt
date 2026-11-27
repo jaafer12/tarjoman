@@ -198,8 +198,22 @@ private fun AiVoiceSection(vm: AppViewModel) {
         if (vm.voiceTesting) "يجرّب الصوت…" else "المفتاح محفوظ ✓ الترجمة الفارسية تنقرى بصوت طبيعي، وكل جملة تنحفظ وتنعاد بدون نت.",
         fontSize = 13.sp, color = c.onSurfaceVariant,
     )
+    SwitchRow("ترجمة صوتية فورية", "مثل المترجم البشري: الصوت المترجم يطلع بعد ثانية من ما تسكت. إذا طفّيته، يرجع للالتقاط الدقيق البطيء", vm.liveVoice, vm::changeLiveVoice)
+    SwitchRow("تأكيد تلقائي للترجمة الفورية", "بعد كل جملة، الموديل الدقيق يعيد يسمعها. إذا لگى غلط بالمعنى أو اسم أو رقم، يقرا التصحيح", vm.liveCheck, vm::changeLiveCheck)
+    SwitchRow("ردود سريعة مقترحة", "بعد ما الإيراني يحچي، تطلع ٣ ردود تضغط عليها", vm.quickReplies, vm::changeQuickReplies)
     SwitchRow("ترجمة ذكية تفهم المعنى", "تفهم اللهجة العراقية وتترجم مثل مترجم حقيقي، مو كلمة بكلمة", vm.smart, vm::changeSmart)
     SwitchRow("التقاط ذكي للصوت", "Gemini يسمع كلامك نفسه: أدق بكثير ويا اللهجة العراقية. يوقف لحاله لمن تسكت", vm.smartHearing, vm::changeSmartHearing)
+    var names by remember { mutableStateOf(vm.names) }
+    Text("أسماء مهمة", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+    Text(
+        "اسمك، فندقك، اللي وياك، الأماكن اللي تروحها. المترجم يقولها كأسماء وما يترجمها. كل اسم بسطر أو بينهم فاصلة.",
+        fontSize = 13.sp, color = c.onSurfaceVariant,
+    )
+    androidx.compose.material3.OutlinedTextField(
+        value = names, onValueChange = { names = it; vm.changeNames(it) },
+        placeholder = { Text("جعفر، فندق قصر طلایی، حرم الإمام الرضا") },
+        minLines = 2, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    )
     Row(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("الصوت:", fontSize = 14.sp)
         Pill("امرأة", !vm.maleVoice) { vm.changeMaleVoice(false) }

@@ -1,0 +1,392 @@
+package com.jaafer12.tarjoman
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.LoudnessEnhancer
+import android.media.audiofx.NoiseSuppressor
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Base64
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlin.math.sqrt
+
+/**
+ * Voice-to-voice interpreter on Gemini Live: the phone streams the microphone, Gemini translates
+ * Iraqi Arabic <-> Persian and speaks the translation back about a second after the speaker stops.
+ * One session handles both directions (it hears which language is spoken).
+ *
+ * Tested (noisy test voices): Iraqi→Persian and Persian→Iraqi with names kept (میدان آزادی = ساحة آزادي),
+ * first audio ~1 s after speech ends, ~0.6 s when the user taps stop. It hears less exactly than the
+ * slow two-pass hearing, so the app keeps "redo accurately" next to every live turn.
+ *
+ * [continuous] = hands-free conversation: keeps listening turn after turn until [stop].
+ * Otherwise one turn: listen, translate, speak, close.
+ */
+class LiveInterpreter(
+    private val ctx: Context,
+    private val key: String,
+    private val store: Store,
+    private val continuous: Boolean,
+    private val events: Events,
+    /** True while the app plays other audio (quick replies), so the mic does not translate it back. */
+    private val externalSpeaking: () -> Boolean = { false },
+) {
+    interface Events {
+        fun onState(state: State) {}
+        fun onLevel(level: Float) {}
+        /** Running text of what is being heard / said in the current turn. */
+        fun onProgress(heard: String, said: String) {}
+        /** A finished turn. [from] is the language that was spoken; [wav] is the speaker's audio. */
+        fun onTurn(heard: String, said: String, from: Lang, wav: ByteArray?) {}
+        fun onError(message: String) {}
+    }
+
+    enum class State { CONNECTING, LISTENING, SPEAKING, CLOSED }
+
+    private val main = Handler(Looper.getMainLooper())
+    private fun ui(block: () -> Unit) = main.post(block)
+
+    @Volatile private var active = true
+    @Volatile private var micOn = true
+    @Volatile private var ws: WebSocket? = null
+    @Volatile private var ready = false
+    @Volatile private var playEndAt = 0L // uptime ms when queued translation audio finishes
+    private var modelIndex = 0
+    private var reconnects = 0
+    private var startedAt = SystemClock.uptimeMillis()
+    private var gotAnything = false
+
+    private val heard = StringBuilder()
+    private val said = StringBuilder()
+    private val turnAudio = ByteArrayOutputStream()
+    private val lock = Any()
+    private var finishing: Runnable? = null
+
+    private val playQueue = LinkedBlockingQueue<ByteArray>()
+    private var track: AudioTrack? = null
+    private var enhancer: LoudnessEnhancer? = null
+    private val audio = ctx.getSystemService(AudioManager::class.java)
+    private var savedVolume: Int? = null
+
+    fun start() {
+        ui { events.onState(State.CONNECTING) }
+        connect()
+        thread(name = "live-mic") { micLoop() }
+        thread(name = "live-play") { playLoop() }
+    }
+
+    /** One-turn mode: the user tapped "done talking", so translate now without waiting for silence. */
+    fun endTurn() {
+        if (continuous) return
+        micOn = false
+        ws?.send(JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true)).toString())
+        // If nothing comes back (nothing was said), close.
+        main.postDelayed({ if (active && heard.isEmpty() && said.isEmpty() && playQueue.isEmpty()) close(null) }, 5000)
+    }
+
+    fun stop() = close(null)
+
+    val isActive get() = active
+
+    // ---------------- connection ----------------
+
+    private fun connect() {
+        ready = false
+        val req = Request.Builder()
+            .url("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
+            .header("x-goog-api-key", key)
+            .build()
+        ws = client.newWebSocket(req, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send(setup()) }
+            override fun onMessage(webSocket: WebSocket, text: String) { if (webSocket == ws) handle(text) }
+            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) { if (webSocket == ws) handle(bytes.utf8()) }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { if (webSocket == ws) dropped(code, reason) }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (webSocket == ws) dropped(response?.code ?: -1, t.message ?: "")
+            }
+        })
+    }
+
+    private fun dropped(code: Int, reason: String) {
+        if (!active) return
+        ready = false
+        when {
+            code == 401 || code == 403 || reason.contains("API key", true) -> close("مفتاح Gemini غلط أو مو مفعّل")
+            reason.contains("quota", true) || reason.contains("exhausted", true) || code == 429 -> close("خلصت الحصة المجانية هسه، جرّب بعد شوية")
+            // the newest model may be missing on some keys: try the next one before giving up
+            !gotAnything && modelIndex < MODELS.lastIndex && (code == 1008 || reason.contains("model", true) || reason.contains("not found", true)) -> {
+                modelIndex++; connect()
+            }
+            // sessions last ~10 minutes: hands-free mode quietly opens a new one
+            continuous && reconnects < 20 && ctx.isOnline() -> { reconnects++; main.postDelayed({ if (active) connect() }, 600) }
+            !ctx.isOnline() -> close("ماكو إنترنت")
+            else -> close(if (gotAnything && !continuous) null else "انقطع الاتصال بـ Gemini، حاول مرة ثانية")
+        }
+    }
+
+    private fun setup(): String {
+        val voice = if (store.maleVoice) "Charon" else "Kore"
+        val s = JSONObject()
+            .put("model", "models/" + MODELS[modelIndex])
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt(store.names)))))
+            .put("inputAudioTranscription", JSONObject())
+            .put("outputAudioTranscription", JSONObject())
+            .put(
+                "generationConfig",
+                JSONObject().put("responseModalities", JSONArray().put("AUDIO"))
+                    .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice)))),
+            )
+            // Street noise must not cut the translation off; 0.8 s of quiet ends a turn.
+            .put(
+                "realtimeInputConfig",
+                JSONObject().put("activityHandling", "NO_INTERRUPTION")
+                    .put("automaticActivityDetection", JSONObject().put("silenceDurationMs", 800)),
+            )
+        return JSONObject().put("setup", s).toString()
+    }
+
+    private fun handle(text: String) {
+        val d = runCatching { JSONObject(text) }.getOrNull() ?: return
+        if (d.has("setupComplete")) {
+            ready = true; gotAnything = true; reconnects = 0
+            ui { events.onState(State.LISTENING) }
+            return
+        }
+        if (d.has("goAway") && continuous) { // the server is about to end the session: start a fresh one
+            main.post { if (active) { ws?.close(1000, null); connect() } }
+            return
+        }
+        val sc = d.optJSONObject("serverContent") ?: return
+        var changed = false
+        synchronized(lock) {
+            sc.optJSONObject("inputTranscription")?.optString("text")?.let { if (it.isNotEmpty()) { heard.append(it); changed = true } }
+            sc.optJSONObject("outputTranscription")?.optString("text")?.let { if (it.isNotEmpty()) { said.append(it); changed = true } }
+        }
+        sc.optJSONObject("modelTurn")?.optJSONArray("parts")?.let { parts ->
+            for (i in 0 until parts.length()) {
+                val data = parts.getJSONObject(i).optJSONObject("inlineData")?.optString("data") ?: continue
+                val pcm = Base64.decode(data, Base64.DEFAULT)
+                if (pcm.isEmpty()) continue
+                val now = SystemClock.uptimeMillis()
+                playEndAt = maxOf(playEndAt, now) + pcm.size * 1000L / (OUT_RATE * 2)
+                playQueue.put(pcm)
+                ui { events.onState(State.SPEAKING) }
+            }
+        }
+        if (changed) {
+            val h: String; val s: String
+            synchronized(lock) { h = heard.toString(); s = said.toString() }
+            ui { events.onProgress(h.trim(), s.trim()) }
+        }
+        if (sc.optBoolean("turnComplete")) scheduleFinish()
+    }
+
+    /** Waits for the spoken translation to finish (and late transcript pieces), then reports the turn. */
+    private fun scheduleFinish() {
+        main.post {
+            finishing?.let { main.removeCallbacks(it) }
+            val r = Runnable { finishTurn() }
+            finishing = r
+            main.postDelayed(r, maxOf(0L, playEndAt - SystemClock.uptimeMillis()) + 500)
+        }
+    }
+
+    private fun finishTurn() {
+        finishing = null
+        if (!active) return
+        if (SystemClock.uptimeMillis() < playEndAt) { scheduleFinish(); return }
+        val h: String; val s: String; val wav: ByteArray?
+        synchronized(lock) {
+            h = heard.toString().trim(); s = said.toString().trim()
+            heard.setLength(0); said.setLength(0)
+            wav = if (turnAudio.size() > IN_RATE) Recorder.wav(turnAudio.toByteArray(), IN_RATE) else null
+            turnAudio.reset()
+        }
+        if (s.isNotEmpty()) {
+            val from = spokenLang(h, s)
+            events.onTurn(h, if (from == Lang.FA) toArabicLetters(s) else s, from, wav)
+        }
+        if (continuous) events.onState(State.LISTENING) else close(null)
+    }
+
+    private fun close(error: String?) {
+        if (!active) return
+        active = false
+        finishing?.let { main.removeCallbacks(it) }
+        runCatching { ws?.close(1000, null) }
+        ws = null
+        playQueue.clear(); playQueue.put(ByteArray(0)) // wakes the player so it ends
+        ui {
+            if (error != null) events.onError(error)
+            events.onLevel(0f)
+            events.onState(State.CLOSED)
+        }
+    }
+
+    // ---------------- microphone ----------------
+
+    @SuppressLint("MissingPermission") // the UI asks for the microphone first
+    private fun micLoop() {
+        val minBuf = AudioRecord.getMinBufferSize(IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        // VOICE_COMMUNICATION turns on the phone's echo cancelling, so it does not hear its own translation
+        val rec = runCatching {
+            AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, IN_RATE))
+        }.getOrNull()
+        if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) { rec?.release(); close("ما گدرت أفتح المايك"); return }
+        val aec = if (AcousticEchoCanceler.isAvailable()) runCatching { AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true } }.getOrNull() else null
+        val ns = if (NoiseSuppressor.isAvailable()) runCatching { NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true } }.getOrNull() else null
+        val chunk = ShortArray(IN_RATE / 10) // 100 ms, as the Live API recommends
+        val bytes = ByteArray(chunk.size * 2)
+        val zero = ByteArray(chunk.size * 2)
+        val pending = ArrayDeque<ByteArray>()
+        var quietSince = SystemClock.uptimeMillis()
+        // Debug builds only: a test recording (16 kHz PCM) in the cache stands in for the microphone,
+        // so the whole path can be tested on an emulator. It is used once and deleted.
+        val fake = java.io.File(ctx.cacheDir, "live_test.pcm").takeIf { BuildConfig.DEBUG && it.isFile }
+            ?.let { f -> f.readBytes().also { f.delete() } }
+        var fakePos = 0
+        try {
+            rec.startRecording()
+            while (active) {
+                var n = rec.read(chunk, 0, chunk.size)
+                if (fake != null && n > 0) {
+                    for (i in 0 until n) {
+                        val j = fakePos + 2 * i
+                        chunk[i] = if (j + 1 < fake.size) ((fake[j].toInt() and 0xff) or (fake[j + 1].toInt() shl 8)).toShort() else 0
+                    }
+                    fakePos += n * 2
+                    if (fakePos > fake.size + IN_RATE * 2 * 20) n = 0
+                }
+                if (n <= 0) continue
+                var sum = 0.0
+                for (i in 0 until n) {
+                    val v = chunk[i].toInt(); sum += v * v
+                    bytes[2 * i] = v.toByte(); bytes[2 * i + 1] = (v shr 8).toByte()
+                }
+                val rms = sqrt(sum / n)
+                val now = SystemClock.uptimeMillis()
+                // Half-duplex: while a translation plays, send silence so it is not translated back.
+                val muted = !micOn || now < playEndAt + 350 || externalSpeaking()
+                ui { events.onLevel(if (muted) 0f else (rms / 6000).toFloat().coerceIn(0f, 1f)) }
+                val out = (if (muted) zero else bytes).copyOf(n * 2)
+                // People start talking the moment they tap: keep what they say while connecting, send it once ready.
+                pending.addLast(out)
+                while (pending.size > 80) pending.removeFirst() // 8 s at most
+                if (ready) while (pending.isNotEmpty()) {
+                    ws?.send(
+                        JSONObject().put(
+                            "realtimeInput",
+                            JSONObject().put("audio", JSONObject().put("data", Base64.encodeToString(pending.removeFirst(), Base64.NO_WRAP)).put("mimeType", "audio/pcm;rate=$IN_RATE")),
+                        ).toString(),
+                    )
+                }
+                if (!muted) synchronized(lock) {
+                    turnAudio.write(bytes, 0, n * 2)
+                    if (turnAudio.size() > IN_RATE * 2 * 30) { // keep the last 30 s only
+                        val all = turnAudio.toByteArray(); turnAudio.reset(); turnAudio.write(all, all.size - IN_RATE * 2 * 20, IN_RATE * 2 * 20)
+                    }
+                }
+                // One-turn mode gives up when nobody speaks.
+                if (rms > 700) quietSince = now
+                if (!continuous && micOn && heard.isEmpty() && now - quietSince > 8000 && now - startedAt > 8000) {
+                    close("ما سمعت شي، احچي بعد ما تضغط المايك")
+                }
+            }
+        } finally {
+            runCatching { rec.stop() }
+            aec?.release(); ns?.release()
+            rec.release()
+        }
+    }
+
+    // ---------------- speaker ----------------
+
+    private fun playLoop() {
+        val minBuf = AudioTrack.getMinBufferSize(OUT_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val t = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(OUT_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+            .setBufferSizeInBytes(maxOf(minBuf, OUT_RATE)) // 0.5 s
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+        track = t
+        if (store.loud) {
+            enhancer = runCatching { LoudnessEnhancer(t.audioSessionId).apply { setTargetGain(900); enabled = true } }.getOrNull()
+            savedVolume = runCatching {
+                val cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                val target = (audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 0.9).toInt()
+                if (cur < target) { audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0); cur } else null
+            }.getOrNull()
+        }
+        try {
+            t.play()
+            while (active) {
+                val pcm = playQueue.poll(200, TimeUnit.MILLISECONDS) ?: continue
+                if (pcm.isEmpty() || !active) break
+                t.write(pcm, 0, pcm.size)
+            }
+        } finally {
+            runCatching { t.pause(); t.flush(); t.stop() }
+            enhancer?.release()
+            t.release()
+            savedVolume?.let { v -> runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0) } }
+        }
+    }
+
+    companion object {
+        /** Best first. 3.1 Flash Live heard Iraqi best in tests (3.8 Live mis-heard short Iraqi questions). */
+        val MODELS = listOf("gemini-3.1-flash-live-preview", "gemini-3.8-live")
+        const val IN_RATE = 16000
+        const val OUT_RATE = 24000
+
+        private val client by lazy { OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build() }
+
+        /** Tested wording: names said as names, numbers never changed, Iraqi words understood. */
+        fun prompt(names: List<String>): String = buildString {
+            append(
+                """
+                You are a live voice interpreter between an Iraqi traveller and Iranians. You never answer, comment or chat: you only translate.
+                Only two languages exist in this conversation: Arabic and Persian. Never speak English or any other language.
+                - When you hear Arabic (Iraqi dialect), say its translation in natural everyday Tehran Persian (فارسی).
+                - When you hear Persian, say its translation in clear Iraqi Arabic (العربية).
+                Translate the full meaning, not word by word. Say only the translation, nothing else. If you hear only noise, say nothing.
+                Names: recognise proper names the way a human interpreter does - people, hotels, streets, squares, shrines, shops, banks, cities. Never translate a name word by word: say it as a name, in the other language's usual form if it has one (امام رضا = الإمام الرضا، میدان آزادی = ساحة آزادي، بانک ملی = بنك ملي), otherwise as it sounds. Titles stay polite (آقای رضایی = السيد رضائي، حاج = حجي).
+                Numbers and prices: repeat them exactly as heard, with the currency (تومان / ریال / دينار). Never change a number.
+                Iraqi words: شكد = how much / how long, شلون = how, اكو/ماكو = there is / isn't, هسه = now, باچر = tomorrow, وين = where, شنو = what, انطيني = give me, زين = good, مو = not.
+                """.trimIndent(),
+            )
+            if (names.isNotEmpty()) append("\nNames the traveller uses (people, hotel, places): ").append(names.joinToString("، ")).append('.')
+        }
+
+        // Letters and common words found only in one of the two languages (\b does not see Arabic letters).
+        private val faMarks = Regex("[یکپژ‌]|(?<!\\p{L})(است|می|که|را|برای|هست|من|شما|چی)(?!\\p{L})")
+        private val arMarks = Regex("[يكةىأإ]|(?<!\\p{L})ال|(?<!\\p{L})(اريد|شكد|هسه|اكو|ماكو|وين|شنو|زين|هذا|هاي|بس|عيني)(?!\\p{L})")
+
+        /** Which language was spoken: from the heard text and, the other way round, the translation. */
+        fun spokenLang(heard: String, said: String): Lang {
+            fun score(s: String) = faMarks.findAll(s).count() - arMarks.findAll(s).count()
+            return if (score(heard) - score(said) > 0) Lang.FA else Lang.AR
+        }
+
+        /** The Live voice sometimes writes Arabic with Persian letters (سید رضایی): fix the text for reading. */
+        fun toArabicLetters(s: String) = s.replace('ی', 'ي').replace('ک', 'ك')
+    }
+}

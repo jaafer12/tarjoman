@@ -23,6 +23,16 @@ class Store(ctx: Context) {
     /** Gemini hears the recording itself: much better with Iraqi dialect than phone speech recognition. */
     var smartHearing: Boolean get() = bool("smartHearing", true); set(v) = put("smartHearing", v)
     var maleVoice: Boolean get() = bool("maleVoice", false); set(v) = put("maleVoice", v)
+    /** Voice-to-voice live interpreting (Gemini Live): the translation is heard ~1 s after you stop. */
+    var liveVoice: Boolean get() = bool("liveVoice", true); set(v) = put("liveVoice", v)
+    /** After each live translation, the accurate model re-hears it and speaks a correction if it was wrong. */
+    var liveCheck: Boolean get() = bool("liveCheck", true); set(v) = put("liveCheck", v)
+    /** After the other person speaks, suggest three short replies to tap. */
+    var quickReplies: Boolean get() = bool("quickReplies", true); set(v) = put("quickReplies", v)
+    /** Names the interpreter should keep as names (the user's name, hotel, companions, places). */
+    var names: List<String>
+        get() = (p.getString("names", "") ?: "").split('\n', '،', ',').map { it.trim() }.filter { it.isNotEmpty() }
+        set(v) = p.edit().putString("names", v.joinToString("\n")).apply()
     /** The user's own Gemini API key. Kept only in this app's private storage (backup is off). */
     var geminiKey: String?
         get() = p.getString("geminiKey", null)?.takeIf { it.isNotBlank() }

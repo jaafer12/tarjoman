@@ -38,7 +38,7 @@ class Translator(private val ctx: Context, private val store: Store) {
         val key = store.geminiKey
         if (smart && key != null) {
             store.memo(from, "g|$t")?.let { if (context.isEmpty()) return Result(it, "Gemini ذكي") }
-            attempt { GeminiSmart.translate(t, from, key, context) }?.let { store.putMemo(from, "g|$t", it); return Result(it, "Gemini ذكي") }
+            attempt { GeminiSmart.translate(t, from, key, context, store.names) }?.let { store.putMemo(from, "g|$t", it); return Result(it, "Gemini ذكي") }
         }
         store.memo(from, t)?.let { return Result(it, "محفوظة") }
         val online = ctx.isOnline()

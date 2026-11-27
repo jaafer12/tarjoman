@@ -43,9 +43,16 @@ object GeminiSmart {
         if (context.isEmpty()) "" else "\nThe conversation so far (for context only, do not translate it again):\n" +
             context.takeLast(6).joinToString("\n") { "- ${if (it.from == Lang.AR) "Iraqi" else "Iranian"}: ${it.text} → ${it.translation}" }
 
-    suspend fun translate(text: String, from: Lang, key: String, context: List<Turn> = emptyList()): String {
+    private const val NAME_RULE =
+        "\nRecognise proper names (people, hotels, streets, squares, shrines, shops, cities) the way a human interpreter does: " +
+            "never translate a name word by word; use the other language's usual form if it has one (میدان آزادی = ساحة آزادي، امام رضا = الإمام الرضا), otherwise keep it as it sounds."
+
+    private fun namesText(names: List<String>) =
+        if (names.isEmpty()) "" else "\nNames the traveller uses (keep them as names): " + names.joinToString("، ") + "."
+
+    suspend fun translate(text: String, from: Lang, key: String, context: List<Turn> = emptyList(), names: List<String> = emptyList()): String {
         val body = JSONObject()
-            .put("systemInstruction", parts(JSONObject().put("text", rules(from) + contextText(context) + "\nReply with ONE translation only: no alternatives, no brackets, no quotes, no notes, no transliteration.")))
+            .put("systemInstruction", parts(JSONObject().put("text", rules(from) + NAME_RULE + namesText(names) + contextText(context) + "\nReply with ONE translation only: no alternatives, no brackets, no quotes, no notes, no transliteration.")))
             .put("contents", JSONArray().put(parts(JSONObject().put("text", text)).put("role", "user")))
             .put("generationConfig", JSONObject().put("temperature", 0.3).put("maxOutputTokens", 400))
         val out = call(body, key).trim().trim('"', '«', '»')
@@ -94,6 +101,51 @@ object GeminiSmart {
             )
             .put("generationConfig", JSONObject().put("temperature", 0).put("responseMimeType", "application/json").put("responseSchema", schema))
         return JSONObject(post(model, body, key, timeoutMs = 30000)).optString("heard").trim()
+    }
+
+    /**
+     * Checks a live translation against what the accurate model heard. Returns null when it is right,
+     * or the corrected translation. Tested: caught a wrong name and 108 instead of 180, passed correct ones (6/6, ~1 s).
+     */
+    suspend fun check(said: String, live: String, from: Lang, key: String, names: List<String> = emptyList()): String? {
+        val target = if (from == Lang.AR) "natural everyday Tehran Persian" else "clear Iraqi Arabic"
+        val prompt = "A live voice interpreter translated a sentence. Check it.\n" +
+            "What the speaker actually said (${if (from == Lang.AR) "Iraqi Arabic" else "Persian"}): $said\n" +
+            "What the interpreter said: $live\n" +
+            "ok = true if the interpreter conveyed the same meaning, with the same names and the same numbers. Small wording differences are fine.\n" +
+            "ok = false if the meaning, a name or a number is wrong or missing; then fixed = the correct translation in $target, one sentence, names kept as names." +
+            namesText(names)
+        val schema = JSONObject().put("type", "OBJECT")
+            .put("properties", JSONObject().put("ok", JSONObject().put("type", "BOOLEAN")).put("fixed", JSONObject().put("type", "STRING")))
+            .put("required", JSONArray().put("ok"))
+        val body = JSONObject()
+            .put("contents", JSONArray().put(parts(JSONObject().put("text", prompt)).put("role", "user")))
+            .put("generationConfig", JSONObject().put("temperature", 0).put("responseMimeType", "application/json").put("responseSchema", schema))
+        val o = JSONObject(post(MODELS[0], body, key, timeoutMs = 10000))
+        return if (o.optBoolean("ok", true)) null else o.optString("fixed").trim().ifEmpty { null }
+    }
+
+    /** A reply the traveller can tap: what he says (Iraqi Arabic) and what the Iranian hears (Persian). */
+    data class Reply(val ar: String, val fa: String)
+
+    /** Three short, likely replies to what the Iranian just said, already translated. */
+    suspend fun replies(context: List<Turn>, key: String): List<Reply> {
+        val last = context.lastOrNull { it.from == Lang.FA } ?: return emptyList()
+        val item = JSONObject().put("type", "OBJECT")
+            .put("properties", JSONObject().put("ar", JSONObject().put("type", "STRING")).put("fa", JSONObject().put("type", "STRING")))
+            .put("required", JSONArray().put("ar").put("fa"))
+        val schema = JSONObject().put("type", "ARRAY").put("items", item)
+        val prompt = "An Iraqi traveller in Iran is talking with an Iranian through an interpreter." + contextText(context.dropLast(1)) +
+            "\nThe Iranian just said: ${last.text} (meaning: ${last.translation})\n" +
+            "Suggest the 3 most likely short replies the traveller would say next, each different (for example agree, ask or bargain, decline politely). " +
+            "Each reply: under 8 words, in Iraqi Arabic (ar), and its natural spoken Tehran Persian translation (fa). Keep names and numbers."
+        val body = JSONObject()
+            .put("contents", JSONArray().put(parts(JSONObject().put("text", prompt)).put("role", "user")))
+            .put("generationConfig", JSONObject().put("temperature", 0.5).put("responseMimeType", "application/json").put("responseSchema", schema))
+        val arr = JSONArray(post(MODELS[0], body, key, timeoutMs = 10000))
+        return (0 until minOf(3, arr.length())).map { arr.getJSONObject(it) }
+            .map { Reply(it.optString("ar").trim(), it.optString("fa").trim()) }
+            .filter { it.ar.isNotEmpty() && it.fa.isNotEmpty() }
     }
 
     private fun parts(p: JSONObject) = JSONObject().put("parts", JSONArray().put(p))

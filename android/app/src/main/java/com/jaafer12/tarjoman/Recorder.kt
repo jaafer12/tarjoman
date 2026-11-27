@@ -89,13 +89,16 @@ class Recorder {
         return out
     }
 
-    private fun wav(pcm: ByteArray, rate: Int): ByteArray {
-        val out = ByteArrayOutputStream(pcm.size + 44)
-        fun i32(v: Int) = out.write(byteArrayOf(v.toByte(), (v shr 8).toByte(), (v shr 16).toByte(), (v shr 24).toByte()))
-        fun i16(v: Int) = out.write(byteArrayOf(v.toByte(), (v shr 8).toByte()))
-        out.write("RIFF".toByteArray()); i32(36 + pcm.size); out.write("WAVE".toByteArray())
-        out.write("fmt ".toByteArray()); i32(16); i16(1); i16(1); i32(rate); i32(rate * 2); i16(2); i16(16)
-        out.write("data".toByteArray()); i32(pcm.size); out.write(pcm)
-        return out.toByteArray()
+    companion object {
+        /** Wraps 16-bit mono PCM in a WAV header. */
+        fun wav(pcm: ByteArray, rate: Int): ByteArray {
+            val out = ByteArrayOutputStream(pcm.size + 44)
+            fun i32(v: Int) = out.write(byteArrayOf(v.toByte(), (v shr 8).toByte(), (v shr 16).toByte(), (v shr 24).toByte()))
+            fun i16(v: Int) = out.write(byteArrayOf(v.toByte(), (v shr 8).toByte()))
+            out.write("RIFF".toByteArray()); i32(36 + pcm.size); out.write("WAVE".toByteArray())
+            out.write("fmt ".toByteArray()); i32(16); i16(1); i16(1); i32(rate); i32(rate * 2); i16(2); i16(16)
+            out.write("data".toByteArray()); i32(pcm.size); out.write(pcm)
+            return out.toByteArray()
+        }
     }
 }

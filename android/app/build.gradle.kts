@@ -74,6 +74,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     // On-device Arabic <-> Persian translation when there is no internet
     implementation(libs.mlkit.translate)
+    // WebSocket for Gemini Live (voice-to-voice interpreting)
+    implementation(libs.okhttp)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

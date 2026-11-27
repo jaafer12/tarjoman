@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import com.jaafer12.tarjoman.AppViewModel
 import com.jaafer12.tarjoman.ConvSide
 import com.jaafer12.tarjoman.Lang
+import com.jaafer12.tarjoman.LiveInterpreter
 import com.jaafer12.tarjoman.PHRASES
 import com.jaafer12.tarjoman.QUICK
 import com.jaafer12.tarjoman.ShowData
@@ -82,9 +83,10 @@ fun TranslateScreen(vm: AppViewModel, withMic: WithMic) {
     val ctx = LocalContext.current
     val speaking by vm.speaker.speaking.collectAsState()
     val inputFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-    Box(Modifier.fillMaxSize()) {
+    // The microphone sits in its own bar under the content, so it never covers anything.
+    Column(Modifier.fillMaxSize()) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Gap,
         ) {
             // language bar
@@ -121,16 +123,23 @@ fun TranslateScreen(vm: AppViewModel, withMic: WithMic) {
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            if (vm.listeningOwner == "main") "● يسمع… احچي، ويوقف لحاله لمن تسكت ثانيتين" else if (vm.hearingOwner == "main") vm.hearingStage else "",
+                            when {
+                                vm.liveOwner == "main" -> liveLabel(vm)
+                                vm.listeningOwner == "main" -> "● يسمع… احچي، ويوقف لحاله لمن تسكت ثانيتين"
+                                vm.hearingOwner == "main" -> vm.hearingStage
+                                vm.verifying -> "⏳ يتأكد من الترجمة…"
+                                else -> ""
+                            },
                             color = c.error, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f),
                         )
                         if (vm.input.isNotEmpty()) TextButton(onClick = vm::clearInput) { Text("مسح") }
                     }
-                    // After a smart recording: check the microphone, or fix a misheard word (translation follows as you type)
-                    if (vm.hasRecording && vm.listeningOwner == null && vm.hearingOwner == null && vm.input.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Pill("اسمع تسجيلك") { vm.playRecording() }
-                            Pill("مو هذا قصدي؟ صحّحه") { inputFocus.requestFocus() }
+                    // After a recording: check the microphone, redo with the accurate hearing, or fix a word by hand
+                    if (vm.hasRecording && vm.listeningOwner == null && vm.hearingOwner == null && vm.liveOwner == null && vm.input.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (vm.canRedo) item { Pill("أعد بدقة (للأسعار والأسماء)") { vm.redoAccurate(conv = false) } }
+                            item { Pill("اسمع تسجيلك") { vm.playRecording() } }
+                            item { Pill("مو هذا قصدي؟ صحّحه") { inputFocus.requestFocus() } }
                         }
                     }
                 }
@@ -180,21 +189,78 @@ fun TranslateScreen(vm: AppViewModel, withMic: WithMic) {
                 }
             }
 
+            QuickReplies(vm)
+
             Text("عبارات سريعة", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = c.onSurfaceVariant)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(QUICK) { q -> Pill(q) { vm.quick(q) } }
             }
-            Spacer(Modifier.height(130.dp))
         }
 
         // microphone
-        Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            MicButton(listening = vm.listeningOwner == "main", size = 78, level = vm.micLevel, busy = vm.hearingOwner == "main") { withMic { vm.mainMic() } }
+        HorizontalDivider(color = c.outline.copy(alpha = .5f))
+        Column(Modifier.fillMaxWidth().background(c.background).padding(top = 10.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            val liveHere = vm.liveOwner == "main"
+            MicButton(
+                listening = vm.listeningOwner == "main" || liveHere, size = 78, level = vm.micLevel,
+                busy = vm.hearingOwner == "main" || (liveHere && vm.liveState == LiveInterpreter.State.CONNECTING),
+            ) { withMic { vm.mainMic() } }
             Spacer(Modifier.height(4.dp))
             Text(
-                if (vm.listeningOwner == "main") "اضغط إذا خلصت حچي" else if (vm.hearingOwner == "main") "يترجم…" else if (vm.from == Lang.AR) "احچي بالعربي" else "فارسی صحبت کنید",
+                when {
+                    liveHere -> "احچي عربي أو فارسي · اضغط إذا خلصت"
+                    vm.listeningOwner == "main" -> "اضغط إذا خلصت حچي"
+                    vm.hearingOwner == "main" -> "يترجم…"
+                    vm.liveVoice && vm.hasKey -> "ترجمة صوتية فورية"
+                    vm.from == Lang.AR -> "احچي بالعربي"
+                    else -> "فارسی صحبت کنید"
+                },
                 fontSize = 13.sp, color = c.onSurfaceVariant,
             )
+        }
+    }
+}
+
+fun liveLabel(vm: AppViewModel): String = when (vm.liveState) {
+    LiveInterpreter.State.CONNECTING -> "يتصل…"
+    LiveInterpreter.State.LISTENING -> "● يسمع… احچي بأي لغة"
+    LiveInterpreter.State.SPEAKING -> "🔊 يترجم بصوت…"
+    else -> ""
+}
+
+/** Three suggested replies to what the Iranian said: tap one and it is spoken in Persian. */
+@Composable
+fun QuickReplies(vm: AppViewModel, compact: Boolean = false) {
+    if (vm.replies.isEmpty()) return
+    val c = MaterialTheme.colorScheme
+    if (compact) { // one swipeable row, for the small conversation half
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(vm.replies) { r ->
+                Surface(onClick = { vm.sayReply(r) }, shape = RoundedCornerShape(16.dp), color = c.primaryContainer) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(r.ar, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(r.fa, fontSize = 12.sp, color = c.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("ردود سريعة", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = c.primary, modifier = Modifier.weight(1f))
+            TextButton(onClick = vm::dismissReplies) { Text("إخفاء", fontSize = 12.sp) }
+        }
+        vm.replies.forEach { r ->
+            Surface(onClick = { vm.sayReply(r) }, shape = RoundedCornerShape(16.dp), color = c.primaryContainer) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(r.ar, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(r.fa, fontSize = 13.sp, color = c.onSurfaceVariant)
+                    }
+                    Icon(Ic.Speaker, "قلها", tint = c.primary)
+                }
+            }
         }
     }
 }
@@ -258,6 +324,24 @@ fun ConversationScreen(vm: AppViewModel, withMic: WithMic) {
     Column(Modifier.fillMaxSize()) {
         ConvHalf(vm, Lang.FA, vm.convFa, "طرف مقابل · فارسی", "صحبت کنید", "اینجا بنویسید…", withMic, Modifier.weight(1f).rotate(180f).background(c.surface))
         HorizontalDivider(color = c.outline)
+        // Hands-free: the phone hears who is speaking, translates out loud, and listens again.
+        val on = vm.handsFree
+        Surface(
+            onClick = { withMic { vm.toggleHandsFree() } },
+            color = if (on) Saffron else c.primaryContainer, contentColor = if (on) Color(0xFF2B1A00) else c.primary,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (on) Ic.Stop else Ic.Mic, null)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (on) "محادثة بدون أزرار · ${liveLabel(vm)}${if (vm.verifying) " · يتأكد…" else ""}  (اضغط للإيقاف)" else "محادثة بدون أزرار: حط الهاتف بينكم واحچوا",
+                    fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, modifier = Modifier.weight(1f),
+                )
+                if (on) Box(Modifier.size(10.dp).scale(1f + vm.micLevel).clip(CircleShape).background(Color(0xFF2B1A00)))
+            }
+        }
+        HorizontalDivider(color = c.outline)
         ConvHalf(vm, Lang.AR, vm.convAr, "أنا · العربية", "احچي", "اكتب هنا…", withMic, Modifier.weight(1f))
     }
 }
@@ -270,7 +354,8 @@ private fun ConvHalf(
     val c = MaterialTheme.colorScheme
     var typing by rememberSaveable { mutableStateOf(false) }
     var text by rememberSaveable { mutableStateOf("") }
-    val listening = vm.listeningOwner == "conv-" + lang.code
+    val liveHere = vm.liveOwner == "conv-" + lang.code
+    val listening = vm.listeningOwner == "conv-" + lang.code || liveHere
     val thinking = vm.hearingOwner == "conv-" + lang.code
     Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -283,6 +368,14 @@ private fun ConvHalf(
                 side.text, fontSize = 24.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold,
                 color = c.secondary.copy(alpha = if (side.provisional) .55f else 1f),
             )
+        }
+        if (lang == Lang.AR) {
+            QuickReplies(vm, compact = true)
+            if (vm.canRedo && (vm.liveOwner == null || vm.handsFree) && vm.hearingOwner == null) {
+                TextButton(onClick = { vm.redoAccurate(conv = true) }, contentPadding = PaddingValues(0.dp)) {
+                    Text("أعد آخر جملة بدقة (للأسعار والأسماء)", fontSize = 13.sp)
+                }
+            }
         }
         if (typing) {
             Surface(shape = RoundedCornerShape(50), color = c.surfaceVariant, border = BorderStroke(1.dp, c.outline)) {
@@ -311,6 +404,8 @@ private fun ConvHalf(
                 Text(
                     when {
                         thinking -> vm.hearingStage.ifEmpty { if (lang == Lang.FA) "در حال ترجمه…" else "يترجم…" }
+                        liveHere && vm.liveState == LiveInterpreter.State.SPEAKING -> if (lang == Lang.FA) "در حال ترجمه…" else "يترجم بصوت…"
+                        liveHere && vm.liveState == LiveInterpreter.State.CONNECTING -> "…"
                         listening -> if (lang == Lang.FA) "گوش می‌دهم… (تمام شد؟ بزنید)" else "يسمع… (اضغط إذا خلصت)"
                         else -> micLabel
                     },
