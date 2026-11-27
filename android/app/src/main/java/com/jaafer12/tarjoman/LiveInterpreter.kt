@@ -57,6 +57,8 @@ class LiveInterpreter(
         /** A finished turn. [from] is the language that was spoken; [wav] is the speaker's audio. */
         fun onTurn(heard: String, said: String, from: Lang, wav: ByteArray?) {}
         fun onError(message: String) {}
+        /** The live connection never opened (network blocks or stalls it). [reason] is short, for the user to report. */
+        fun onConnectFailed(reason: String) {}
     }
 
     enum class State { CONNECTING, LISTENING, SPEAKING, CLOSED }
@@ -89,6 +91,9 @@ class LiveInterpreter(
     fun start() {
         ui { events.onState(State.CONNECTING) }
         connect()
+        // Seen on a real phone (Zain Iraq): the connection hung on "…" for ~10 s and then gave up silently.
+        // If it is not open in 7 s, stop waiting so the app can switch to the normal way of hearing.
+        main.postDelayed({ if (active && !gotAnything) connectFailed("timeout") }, CONNECT_LIMIT_MS)
         // An error in these threads would close the whole app (some phones refuse the mic while
         // "Hey Google" or another app holds it), so any failure ends the session with a message instead.
         thread(name = "live-mic") {
@@ -116,9 +121,14 @@ class LiveInterpreter(
 
     private fun connect() {
         ready = false
+        // Debug builds only: a "live_block" file in the cache simulates a network that stalls the connection.
+        val blocked = BuildConfig.DEBUG && java.io.File(ctx.cacheDir, "live_block").isFile
         val req = try {
             Request.Builder()
-                .url("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
+                .url(
+                    if (blocked) "wss://10.255.255.1/stall"
+                    else "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+                )
                 .header("x-goog-api-key", key)
                 .build()
         } catch (e: IllegalArgumentException) { // a key with characters a header cannot carry
@@ -130,7 +140,7 @@ class LiveInterpreter(
             override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) { if (webSocket == ws) runCatching { handle(bytes.utf8()) } }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { if (webSocket == ws) dropped(code, reason) }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (webSocket == ws) dropped(response?.code ?: -1, t.message ?: "")
+                if (webSocket == ws) dropped(response?.code ?: -1, (t.message ?: "") + " " + t.javaClass.simpleName)
             }
         })
     }
@@ -145,11 +155,20 @@ class LiveInterpreter(
             !gotAnything && modelIndex < MODELS.lastIndex && (code == 1008 || reason.contains("model", true) || reason.contains("not found", true)) -> {
                 modelIndex++; connect()
             }
-            // sessions last ~10 minutes: hands-free mode quietly opens a new one
-            continuous && reconnects < 20 && ctx.isOnline() -> { reconnects++; main.postDelayed({ if (active) connect() }, 600) }
             !ctx.isOnline() -> close("ماكو إنترنت")
-            else -> close(if (gotAnything && !continuous) null else "انقطع الاتصال بـ Gemini، حاول مرة ثانية")
+            // never opened at all: the network blocks or stalls it, so let the app use the normal way
+            !gotAnything -> connectFailed(if (code > 0) "HTTP $code" else reason.trim().substringAfterLast(' ').ifEmpty { "error" })
+            // sessions last ~10 minutes: hands-free mode quietly opens a new one (only once it has worked)
+            continuous && reconnects < 20 -> { reconnects++; main.postDelayed({ if (active) connect() }, 600) }
+            else -> close(if (!continuous) null else "انقطع الاتصال بـ Gemini، حاول مرة ثانية")
         }
+    }
+
+    private fun connectFailed(reason: String) {
+        if (!active) return
+        val socket = ws
+        close(null, connectFailure = reason)
+        runCatching { socket?.cancel() }
     }
 
     private fun setup(): String {
@@ -237,7 +256,7 @@ class LiveInterpreter(
         if (continuous) events.onState(State.LISTENING) else close(null)
     }
 
-    private fun close(error: String?) {
+    private fun close(error: String?, connectFailure: String? = null) {
         if (!active) return
         active = false
         ready = false
@@ -249,6 +268,7 @@ class LiveInterpreter(
             if (error != null) events.onError(error)
             events.onLevel(0f)
             events.onState(State.CLOSED)
+            if (connectFailure != null) events.onConnectFailed(connectFailure)
         }
     }
 
@@ -371,7 +391,24 @@ class LiveInterpreter(
         const val IN_RATE = 16000
         const val OUT_RATE = 24000
 
-        private val client by lazy { OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build() }
+        const val CONNECT_LIMIT_MS = 7000L
+
+        /**
+         * IPv4 addresses first: on mobile networks whose IPv6 does not really work, the connection
+         * library waits out a whole timeout on IPv6 before trying IPv4 (the "…" that hung for 10 s).
+         */
+        private val ipv4First = object : okhttp3.Dns {
+            override fun lookup(hostname: String) = okhttp3.Dns.SYSTEM.lookup(hostname).sortedBy { it is java.net.Inet6Address }
+        }
+
+        private val client by lazy {
+            OkHttpClient.Builder()
+                .dns(ipv4First)
+                .connectTimeout(4, TimeUnit.SECONDS)
+                .pingInterval(20, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.MILLISECONDS)
+                .build()
+        }
 
         /** Tested wording: names said as names, numbers never changed, Iraqi words understood. */
         fun prompt(names: List<String>): String = buildString {

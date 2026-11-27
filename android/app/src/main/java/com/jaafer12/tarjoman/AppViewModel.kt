@@ -17,6 +17,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 
+/** Inside Iran, Google's AI is filtered: the connection silently stalls unless a VPN is on. */
+const val NO_GEMINI = "ما گدرت أوصل لـ Gemini. إذا أنت بإيران شغّل VPN، وإلا تأكد من الإنترنت"
+
 data class ShowData(val text: String, val lang: Lang, val original: String = "")
 
 /** One half of the conversation screen: what its owner reads, in their language. */
@@ -181,7 +184,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                 null -> "الصوت ما وضح، قرّب الهاتف من فمك واحچي مرة ثانية"
                                 is GeminiVoice.KeyException -> "مفتاح Gemini غلط أو مو مفعّل"
                                 is GeminiVoice.QuotaException -> "خلصت الحصة المجانية هسه، جرّب بعد شوية"
-                                else -> "ما گدرت أوصل لـ Gemini، تأكد من الإنترنت"
+                                else -> NO_GEMINI
                             },
                         )
                         return@coroutineScope
@@ -323,7 +326,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var lastLive: Pair<Lang, ByteArray>? = null
     var canRedo by mutableStateOf(false); private set
 
-    private fun liveReady() = store.geminiKey != null && store.liveVoice && getApplication<Application>().isOnline()
+    /** When live could not connect on this network, the normal hearing is used for 10 minutes before trying again. */
+    private var liveFailedAt: Long? = null
+    private fun liveCoolingDown() = liveFailedAt?.let { android.os.SystemClock.elapsedRealtime() - it < 10 * 60_000 } == true
+
+    private fun liveReady(ignoreFailures: Boolean = false) =
+        store.geminiKey != null && store.liveVoice && getApplication<Application>().isOnline() && (ignoreFailures || !liveCoolingDown())
+
+    /** Live never connected (seen on a real phone): switch this tap to the normal hearing so the user is not stuck. */
+    private fun liveFailed(owner: String, reason: String) {
+        liveFailedAt = android.os.SystemClock.elapsedRealtime()
+        val lang = when (owner) { "main" -> from; "conv-ar" -> Lang.AR; "conv-fa" -> Lang.FA; else -> null }
+        if (lang != null && smartHearingReady()) {
+            say("الترجمة الفورية ما وصلت لـ Gemini ($reason). إذا أنت بإيران شغّل VPN. هسه حوّلت للطريقة العادية: احچي")
+            if (owner == "main") smartListen(lang, "main", ::mainDraft) { h, t -> mainFinal(lang, h, t) }
+            else smartListen(lang, owner, { h, t -> convDraft(lang, h, t) }, { h, t -> convFinal(lang, h, t) })
+        } else {
+            say("الترجمة الفورية ما وصلت لـ Gemini ($reason). إذا أنت بإيران شغّل VPN، أو استخدم زر «احچي» لكل طرف")
+        }
+    }
 
     private fun startLive(owner: String, continuous: Boolean) {
         val key = store.geminiKey ?: return
@@ -342,6 +363,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             override fun onProgress(heard: String, said: String) { if (interp === li) liveProgress(owner, heard, said) }
             override fun onTurn(heard: String, said: String, from: Lang, wav: ByteArray?) { liveTurn(owner, heard, said, from, wav) }
             override fun onError(message: String) = say(message)
+            override fun onConnectFailed(reason: String) = liveFailed(owner, reason)
         }, externalSpeaking = { speaker.speaking.value })
         interp = li
         li.start()
@@ -353,7 +375,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleHandsFree() {
         if (handsFree) { stopLive(); return }
         stopLive()
-        if (!liveReady()) {
+        if (!liveReady(ignoreFailures = true)) {
             say(
                 when {
                     store.geminiKey == null -> "المحادثة بدون أزرار تحتاج مفتاح Gemini من الإعدادات"
@@ -477,7 +499,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun noteError(e: Throwable?): String = when (e) {
         is GeminiVoice.KeyException -> "مفتاح Gemini غلط أو مو مفعّل"
         is GeminiVoice.QuotaException -> "خلصت الحصة المجانية هسه، جرّب بعد شوية"
-        else -> if (getApplication<Application>().isOnline()) "ما گدرت أفهم الرسالة، حاول مرة ثانية" else "ماكو إنترنت"
+        else -> if (getApplication<Application>().isOnline()) "ما گدرت أوصل لـ Gemini. إذا أنت بإيران شغّل VPN وحاول مرة ثانية" else "ماكو إنترنت"
     }
 
     /** A voice message shared from WhatsApp: the fast model shows its words at once, the accurate one confirms them. */
@@ -700,7 +722,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun aiErrorText(): String = when (speaker.lastAiError) {
         is GeminiVoice.KeyException -> "مفتاح Gemini غلط أو مو مفعّل"
         is GeminiVoice.QuotaException -> "خلصت الحصة المجانية هسه، جرّب بعد شوية"
-        else -> "ما گدرت أوصل لـ Gemini، تأكد من الإنترنت"
+        else -> NO_GEMINI
     }
 
     fun testVoice() {
