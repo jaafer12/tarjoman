@@ -181,6 +181,7 @@ fun TranslateScreen(vm: AppViewModel, withMic: WithMic) {
                     Row {
                         SmallAction(Ic.Expand, "كبّر", ready, Modifier.weight(1f)) { vm.show = ShowData(vm.output, vm.from.other, vm.input) }
                         SmallAction(Ic.Copy, "نسخ", ready, Modifier.weight(1f)) { ctx.copyText(vm.output) }
+                        SmallAction(Ic.Send, "صوت لواتساب", ready && vm.hasKey, Modifier.weight(1f)) { vm.noteFromOutput() }
                         SmallAction(
                             Ic.Star, "حفظ", ready, Modifier.weight(1f),
                             tint = if (ready && vm.isFav(vm.input.trim(), vm.output)) Saffron else null,
@@ -190,6 +191,20 @@ fun TranslateScreen(vm: AppViewModel, withMic: WithMic) {
             }
 
             QuickReplies(vm)
+
+            // WhatsApp voice messages: record Arabic → a Persian voice message to send
+            Surface(
+                onClick = { withMic { vm.recordNote() } }, shape = CardShape, color = c.primaryContainer, contentColor = c.primary,
+            ) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Ic.Send, null)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("رسالة صوتية بالفارسي لواتساب", fontWeight = FontWeight.ExtraBold)
+                        Text("احچي بالعربي، ويطلع لك صوت فارسي ترسله. وللرسائل اللي تجيك: شارك الرسالة من واتساب ← ترجمان", fontSize = 12.sp, color = c.onSurfaceVariant)
+                    }
+                }
+            }
 
             Text("عبارات سريعة", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = c.onSurfaceVariant)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -452,6 +452,137 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- WhatsApp voice messages ----------
+    /**
+     * One voice message on screen. [incoming] = shared from WhatsApp (we translate it for the traveller);
+     * otherwise the traveller made it here and [file] is the translated voice ready to send.
+     */
+    data class Note(
+        val incoming: Boolean,
+        val stage: String = "",
+        val lang: Lang? = null,
+        val heard: String = "",
+        val translation: String = "",
+        val draft: Boolean = false,
+        val original: java.io.File? = null,
+        val file: java.io.File? = null,
+        val error: String? = null,
+    )
+    var note by mutableStateOf<Note?>(null)
+    private var noteJob: Job? = null
+    private val notesDir get() = java.io.File(getApplication<Application>().cacheDir, "notes").apply { mkdirs() }
+
+    fun closeNote() { noteJob?.cancel(); recorder?.stop(); stopSpeaking(); note = null; listeningOwner = null; micLevel = 0f }
+
+    private fun noteError(e: Throwable?): String = when (e) {
+        is GeminiVoice.KeyException -> "مفتاح Gemini غلط أو مو مفعّل"
+        is GeminiVoice.QuotaException -> "خلصت الحصة المجانية هسه، جرّب بعد شوية"
+        else -> if (getApplication<Application>().isOnline()) "ما گدرت أفهم الرسالة، حاول مرة ثانية" else "ماكو إنترنت"
+    }
+
+    /** A voice message shared from WhatsApp: the fast model shows its words at once, the accurate one confirms them. */
+    fun openSharedAudio(uri: android.net.Uri, type: String?) {
+        stopAll(); noteJob?.cancel()
+        note = Note(incoming = true, stage = "يسمع الرسالة…")
+        val key = store.geminiKey ?: run { note = Note(incoming = true, error = "ترجمة الرسائل الصوتية تحتاج مفتاح Gemini من الإعدادات"); return }
+        noteJob = viewModelScope.launch {
+            val app = getApplication<Application>()
+            val (bytes, name) = try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val name = runCatching {
+                        app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                    }.getOrNull()
+                    (app.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("empty")) to name
+                }
+            } catch (e: CancellationException) { throw e } catch (_: Exception) {
+                note = Note(incoming = true, error = "ما گدرت أفتح الملف الصوتي"); return@launch
+            }
+            if (bytes.size > 18_000_000) { note = Note(incoming = true, error = "الرسالة طويلة كلش (أكثر من ١٥ دقيقة تقريباً)"); return@launch }
+            val mime = VoiceNote.mimeFor(type, name)
+            val original = java.io.File(notesDir, "incoming." + mime.substringAfter('/')).apply { writeBytes(bytes) }
+            note = Note(incoming = true, stage = "يسمع الرسالة…", original = original)
+            coroutineScope {
+                val accurate = async { runCatching { withTimeout(60_000) { GeminiSmart.hearNote(bytes, mime, key, GeminiSmart.HEAR_ACCURATE, store.names) } } }
+                val fast = runCatching { GeminiSmart.hearNote(bytes, mime, key, GeminiSmart.HEAR_FAST, store.names) }.getOrNull()
+                if (fast != null && fast.heard.isNotBlank() && accurate.isActive) {
+                    note = note?.copy(stage = "يتأكد…", lang = fast.lang, heard = fast.heard, translation = fast.translation, draft = true)
+                }
+                val sure = accurate.await()
+                val r = sure.getOrNull()?.takeIf { it.heard.isNotBlank() } ?: fast
+                if (r == null || r.heard.isBlank()) {
+                    note = note?.copy(stage = "", draft = false, error = if (r != null) "ما بيها كلام واضح" else noteError(sure.exceptionOrNull())); return@coroutineScope
+                }
+                note = note?.copy(stage = "", lang = r.lang, heard = r.heard, translation = r.translation, draft = false)
+                remember(r.lang, r.heard, r.translation)
+                addHistory(r.heard, r.translation, r.lang)
+                lastSpoken[r.lang.other] = r.translation
+                if (store.autoSpeak) speak(r.translation, r.lang.other)
+            }
+        }
+    }
+
+    /** Record Arabic; Tarjoman makes it a Persian voice message to send on WhatsApp. Tap again = done. */
+    fun recordNote() {
+        if (listeningOwner == "note") { recorder?.stop(); return }
+        val key = store.geminiKey ?: run { say("الرسائل الصوتية تحتاج مفتاح Gemini من الإعدادات"); return }
+        stopAll(); noteJob?.cancel()
+        val r = Recorder()
+        recorder = r
+        listeningOwner = "note"
+        note = Note(incoming = false, stage = "● يسمع… احچي بالعربي، ويوقف لحاله لمن تسكت")
+        noteJob = viewModelScope.launch {
+            val wav = try {
+                r.record(onLevel = { micLevel = it }, onSpeech = {})
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { null } finally { listeningOwner = null; micLevel = 0f }
+            if (wav == null) { note = Note(incoming = false, error = "ما سمعت شي، اضغط «سجّل» واحچي"); return@launch }
+            runCatching { lastRecording.writeBytes(wav); hasRecording = true }
+            note = Note(incoming = false, stage = "يكتب ويترجم…")
+            // The fast model is enough here: the traveller sees the Arabic it heard and can record again.
+            val t = runCatching { GeminiSmart.hearNote(wav, "audio/wav", key, GeminiSmart.HEAR_FAST, store.names, hint = Lang.AR) }
+                .recoverCatching { GeminiSmart.hearNote(wav, "audio/wav", key, GeminiSmart.HEAR_ACCURATE, store.names, hint = Lang.AR) }
+            val res = t.getOrNull()
+            if (res == null || res.heard.isBlank()) { note = Note(incoming = false, error = if (res != null) "الصوت ما وضح، سجّل مرة ثانية" else noteError(t.exceptionOrNull())); return@launch }
+            remember(res.lang, res.heard, res.translation)
+            addHistory(res.heard, res.translation, res.lang)
+            makeNoteVoice(res.heard, res.translation, res.lang.other)
+        }
+    }
+
+    /** The translation on the translate screen, as a voice message. */
+    fun noteFromOutput() {
+        if (output.isBlank()) return
+        stopAll(); noteJob?.cancel()
+        if (store.geminiKey == null) { say("الرسائل الصوتية تحتاج مفتاح Gemini من الإعدادات"); return }
+        val src = input.trim(); val text = output; val lang = from.other
+        noteJob = viewModelScope.launch { makeNoteVoice(src, text, lang) }
+    }
+
+    /** Speaks [text] with the AI voice, saves it as .m4a and plays it once so the traveller hears what will be sent. */
+    private suspend fun makeNoteVoice(heard: String, text: String, lang: Lang) {
+        note = Note(incoming = false, stage = "يسوّي الصوت…", lang = lang.other, heard = heard, translation = text)
+        val wavFile = speaker.aiFile(text, lang)
+        if (wavFile == null) { note = note?.copy(stage = "", error = aiErrorText()); return }
+        val out = java.io.File(notesDir, "tarjoman-${System.currentTimeMillis()}.m4a")
+        val ok = runCatching {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                notesDir.listFiles { f -> f.name.startsWith("tarjoman-") }?.forEach { it.delete() } // keep only the newest
+                VoiceNote.toM4a(wavFile.readBytes(), out)
+            }
+        }.isSuccess
+        note = note?.copy(stage = "", file = if (ok && out.length() > 500) out else null, error = if (ok) null else "ما گدرت أسوّي الملف الصوتي")
+        if (ok) speaker.playFile(out)
+    }
+
+    fun playNote(original: Boolean) {
+        val f = (if (original) note?.original else note?.file) ?: return
+        speakJob?.cancel(); speakJob = viewModelScope.launch { speaker.playFile(f) }
+    }
+
+    fun sendNote() {
+        val f = note?.file ?: return
+        runCatching { VoiceNote.share(getApplication(), f) }.onFailure { say("ما لگيت تطبيق أرسل بيه") }
+    }
+
     // ---------- quick replies ----------
     var replies by mutableStateOf<List<GeminiSmart.Reply>>(emptyList()); private set
     private var repliesJob: Job? = null

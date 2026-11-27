@@ -230,6 +230,7 @@ class LiveInterpreter(
     private fun close(error: String?) {
         if (!active) return
         active = false
+        ready = false
         finishing?.let { main.removeCallbacks(it) }
         runCatching { ws?.close(1000, null) }
         ws = null
@@ -290,11 +291,14 @@ class LiveInterpreter(
                 // People start talking the moment they tap: keep what they say while connecting, send it once ready.
                 pending.addLast(out)
                 while (pending.size > 80) pending.removeFirst() // 8 s at most
-                if (ready) while (pending.isNotEmpty()) {
-                    ws?.send(
+                val socket = ws
+                if (ready && socket != null) while (pending.isNotEmpty()) {
+                    // take the chunk first: with no socket the queue must still empty (it once spun forever here)
+                    val data = Base64.encodeToString(pending.removeFirst(), Base64.NO_WRAP)
+                    socket.send(
                         JSONObject().put(
                             "realtimeInput",
-                            JSONObject().put("audio", JSONObject().put("data", Base64.encodeToString(pending.removeFirst(), Base64.NO_WRAP)).put("mimeType", "audio/pcm;rate=$IN_RATE")),
+                            JSONObject().put("audio", JSONObject().put("data", data).put("mimeType", "audio/pcm;rate=$IN_RATE")),
                         ).toString(),
                     )
                 }

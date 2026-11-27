@@ -125,6 +125,45 @@ object GeminiSmart {
         return if (o.optBoolean("ok", true)) null else o.optString("fixed").trim().ifEmpty { null }
     }
 
+    /** A voice message understood: its language, its words, and their meaning in the other language. */
+    data class NoteText(val lang: Lang, val heard: String, val translation: String)
+
+    /**
+     * Hears a voice message (WhatsApp sends ogg/opus) and translates it in one request.
+     * Tested on opus voice notes: 3.1-flash-lite ~2 s, flash-latest 10-17 s, both right on names and prices.
+     */
+    suspend fun hearNote(audio: ByteArray, mime: String, key: String, model: String, names: List<String> = emptyList(), hint: Lang? = null): NoteText {
+        val prompt = "This is a voice message in a chat between an Iraqi traveller and Iranians. It is in Persian or in Arabic (Iraqi dialect)." +
+            (if (hint != null) " It is most likely in ${if (hint == Lang.AR) "Iraqi Arabic" else "Persian"}." else "") + "\n" +
+            "lang: \"fa\" or \"ar\".\n" +
+            "heard: exactly what was said, verbatim, in its own script (Persian with ی and ک; Iraqi Arabic with Iraqi spelling such as شكد، هسه، اكو). Do not correct or complete it.\n" +
+            "translation: the meaning in the other language - Persian becomes clear, simple Arabic an Iraqi understands (common Iraqi words only where natural); " +
+            "Arabic becomes natural everyday Tehran Persian. Keep names as names and numbers and prices exact with the currency.\n" +
+            "If the message is silent or only noise, heard and translation are empty." + namesText(names)
+        val schema = JSONObject().put("type", "OBJECT")
+            .put(
+                "properties",
+                JSONObject().put("lang", JSONObject().put("type", "STRING").put("enum", JSONArray().put("fa").put("ar")))
+                    .put("heard", JSONObject().put("type", "STRING")).put("translation", JSONObject().put("type", "STRING")),
+            )
+            .put("required", JSONArray().put("lang").put("heard").put("translation"))
+        val body = JSONObject()
+            .put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().put("role", "user").put(
+                        "parts",
+                        JSONArray()
+                            .put(JSONObject().put("inlineData", JSONObject().put("mimeType", mime).put("data", Base64.encodeToString(audio, Base64.NO_WRAP))))
+                            .put(JSONObject().put("text", prompt)),
+                    ),
+                ),
+            )
+            .put("generationConfig", JSONObject().put("temperature", 0).put("responseMimeType", "application/json").put("responseSchema", schema))
+        val o = JSONObject(post(model, body, key, timeoutMs = 60000))
+        return NoteText(Lang.of(o.optString("lang")), o.optString("heard").trim(), o.optString("translation").trim())
+    }
+
     /** A reply the traveller can tap: what he says (Iraqi Arabic) and what the Iranian hears (Persian). */
     data class Reply(val ar: String, val fa: String)
 

@@ -99,6 +99,75 @@ fun ShowDialog(data: ShowData, vm: AppViewModel) {
     }
 }
 
+/**
+ * A WhatsApp voice message: either one shared to Tarjoman (its words + translation, read aloud),
+ * or one the traveller recorded here (Persian voice ready to send).
+ */
+@Composable
+fun NoteDialog(vm: AppViewModel, withMic: WithMic) {
+    val n = vm.note ?: return
+    val c = MaterialTheme.colorScheme
+    val speaking by vm.speaker.speaking.collectAsState()
+    val recording = vm.listeningOwner == "note"
+    AlertDialog(
+        onDismissRequest = { vm.closeNote() },
+        title = { Text(if (n.incoming) "رسالة صوتية" else if (n.lang == com.jaafer12.tarjoman.Lang.FA) "رسالة صوتية بالعربي" else "رسالة صوتية بالفارسي") },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (n.stage.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (recording) MicButton(listening = true, size = 44, level = vm.micLevel) { vm.recordNote() } else Dots()
+                    Spacer(Modifier.width(10.dp))
+                    Text(n.stage, color = c.primary, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                }
+                n.error?.let { Text(it, color = c.error) }
+                if (n.heard.isNotEmpty()) {
+                    val l = n.lang
+                    Text(
+                        when {
+                            n.incoming -> if (l == com.jaafer12.tarjoman.Lang.FA) "قال بالفارسي:" else "قال:"
+                            l == com.jaafer12.tarjoman.Lang.FA -> "الأصل:"
+                            else -> "أنت حچيت:"
+                        },
+                        fontSize = 13.sp, color = c.onSurfaceVariant,
+                    )
+                    Text(n.heard, fontSize = 16.sp)
+                }
+                if (n.translation.isNotEmpty()) {
+                    Text(if (n.incoming) "المعنى:" else "الرسالة اللي تنرسل:", fontSize = 13.sp, color = c.onSurfaceVariant)
+                    Text(
+                        n.translation, fontSize = 22.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold,
+                        color = c.secondary.copy(alpha = if (n.draft) .55f else 1f),
+                    )
+                }
+                if (n.stage.isEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    if (n.incoming) {
+                        if (n.translation.isNotEmpty()) Pill(if (speaking) "إيقاف" else "اسمع الترجمة") {
+                            if (speaking) vm.stopSpeaking() else vm.speak(n.translation, n.lang?.other ?: com.jaafer12.tarjoman.Lang.AR)
+                        }
+                        if (n.original != null) Pill("اسمع الأصل") { vm.playNote(original = true) }
+                    } else {
+                        if (n.file != null) Pill(if (speaking) "إيقاف" else "اسمعها") { if (speaking) vm.stopSpeaking() else vm.playNote(original = false) }
+                        Pill("سجّل غيرها") { withMic { vm.recordNote() } }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            when {
+                !n.incoming && n.file != null -> Button(onClick = vm::sendNote) {
+                    Icon(Ic.Send, null); Spacer(Modifier.width(6.dp)); Text("أرسل بواتساب", fontWeight = FontWeight.Bold)
+                }
+                n.incoming && n.stage.isEmpty() && n.error == null -> Button(onClick = { withMic { vm.recordNote() } }) {
+                    Icon(Ic.Mic, null); Spacer(Modifier.width(6.dp)); Text("ردّ برسالة صوتية")
+                }
+                recording -> Button(onClick = { vm.recordNote() }) { Text("خلصت") }
+                else -> {}
+            }
+        },
+        dismissButton = { TextButton(onClick = { vm.closeNote() }) { Text("سدّ") } },
+    )
+}
+
 @Composable
 fun NewsDialog(vm: AppViewModel) {
     val c = MaterialTheme.colorScheme

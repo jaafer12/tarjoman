@@ -131,6 +131,7 @@ fun App(vm: AppViewModel) {
     if (vm.showNews) NewsDialog(vm)
     if (vm.showSettings) SettingsDialog(vm)
     if (vm.showUpdate) UpdateDialog(vm)
+    if (vm.note != null) NoteDialog(vm, withMic)
 }
 
 @Composable
