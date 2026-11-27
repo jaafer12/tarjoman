@@ -214,7 +214,10 @@ class LiveInterpreter(
         val s = JSONObject()
             .put("model", "models/" + MODELS[modelIndex])
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt(store.names)))))
-            .put("inputAudioTranscription", JSONObject())
+            // Only Arabic and Persian are spoken here. Without saying so, the transcription often heard Iraqi
+            // dialect as English, Turkish or Spanish ("This means drop off.", "Es mi jefa."), and the
+            // translation went wrong with it. Tested on both live models: with these codes it stayed in Arabic.
+            .put("inputAudioTranscription", JSONObject().put("languageCodes", JSONArray().put("ar").put("fa")))
             .put("outputAudioTranscription", JSONObject())
             .put(
                 "generationConfig",
