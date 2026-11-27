@@ -748,6 +748,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- crash report from the last run ----------
+    var crashReport by mutableStateOf(CrashLog.read(app)); private set
+    fun closeCrash() { CrashLog.clear(getApplication()); crashReport = null }
+
     // ---------- updates & what's new ----------
     val changelog: List<ChangeEntry> = Updater.changelog(app)
     var showNews by mutableStateOf(false)

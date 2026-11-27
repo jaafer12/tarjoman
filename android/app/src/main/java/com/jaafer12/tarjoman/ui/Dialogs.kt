@@ -168,6 +168,37 @@ fun NoteDialog(vm: AppViewModel, withMic: WithMic) {
     )
 }
 
+/** The app closed by itself last time: offer to send the details (no key inside) so it can be fixed. */
+@Composable
+fun CrashDialog(report: String, vm: AppViewModel) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    AlertDialog(
+        onDismissRequest = { vm.closeCrash() },
+        title = { Text("التطبيق توقف آخر مرة") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("آسفين! أرسل هذا التقرير للمطوّر حتى ينصلح. ما بيه مفتاحك ولا كلامك، بس نوع الهاتف ومكان الخطأ.")
+                Text(
+                    report.lineSequence().take(4).joinToString("\n"),
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(android.content.Intent.EXTRA_TEXT, report)
+                runCatching { ctx.startActivity(android.content.Intent.createChooser(send, "أرسل التقرير")) }
+                vm.closeCrash()
+            }) { Text("أرسل التقرير") }
+        },
+        dismissButton = {
+            TextButton(onClick = { ctx.copyText(report); vm.closeCrash() }) { Text("انسخ") }
+        },
+    )
+}
+
 @Composable
 fun NewsDialog(vm: AppViewModel) {
     val c = MaterialTheme.colorScheme

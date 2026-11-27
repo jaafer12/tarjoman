@@ -35,8 +35,14 @@ class Store(ctx: Context) {
         set(v) = p.edit().putString("names", v.joinToString("\n")).apply()
     /** The user's own Gemini API key. Kept only in this app's private storage (backup is off). */
     var geminiKey: String?
-        get() = p.getString("geminiKey", null)?.takeIf { it.isNotBlank() }
-        set(v) = p.edit().putString("geminiKey", v?.trim()).apply()
+        get() = p.getString("geminiKey", null)?.let(::cleanKey)?.takeIf { it.isNotBlank() }
+        set(v) = p.edit().putString("geminiKey", v?.let(::cleanKey)).apply()
+
+    /**
+     * Keys pasted on a phone often carry invisible characters (direction marks, spaces, line breaks).
+     * The live connection refuses them with an error that closed the app, so keep only key characters.
+     */
+    private fun cleanKey(k: String) = k.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '.' || it == '_' || it == '-' }
     var from: Lang get() = Lang.of(p.getString("from", "ar")); set(v) = p.edit().putString("from", v.code).apply()
     var lastSeenVersion: String? get() = p.getString("lastSeenVersion", null); set(v) = p.edit().putString("lastSeenVersion", v).apply()
 

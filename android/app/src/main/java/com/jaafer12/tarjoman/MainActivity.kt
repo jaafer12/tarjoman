@@ -18,6 +18,7 @@ class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        CrashLog.install(this)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent { TarjomanTheme { App(vm) } }

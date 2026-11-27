@@ -89,8 +89,14 @@ class LiveInterpreter(
     fun start() {
         ui { events.onState(State.CONNECTING) }
         connect()
-        thread(name = "live-mic") { micLoop() }
-        thread(name = "live-play") { playLoop() }
+        // An error in these threads would close the whole app (some phones refuse the mic while
+        // "Hey Google" or another app holds it), so any failure ends the session with a message instead.
+        thread(name = "live-mic") {
+            try { micLoop() } catch (t: Throwable) { close("المايك مشغول أو ما يشتغل هسه. سكّر التطبيقات اللي تستخدم المايك وحاول مرة ثانية") }
+        }
+        thread(name = "live-play") {
+            try { playLoop() } catch (t: Throwable) { close("ما گدرت أشغّل الصوت على هذا الهاتف") }
+        }
     }
 
     /** One-turn mode: the user tapped "done talking", so translate now without waiting for silence. */
@@ -110,14 +116,18 @@ class LiveInterpreter(
 
     private fun connect() {
         ready = false
-        val req = Request.Builder()
-            .url("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
-            .header("x-goog-api-key", key)
-            .build()
+        val req = try {
+            Request.Builder()
+                .url("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
+                .header("x-goog-api-key", key)
+                .build()
+        } catch (e: IllegalArgumentException) { // a key with characters a header cannot carry
+            close("مفتاح Gemini بيه رموز غلط. احذفه من الإعدادات والصقه مرة ثانية"); return
+        }
         ws = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send(setup()) }
-            override fun onMessage(webSocket: WebSocket, text: String) { if (webSocket == ws) handle(text) }
-            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) { if (webSocket == ws) handle(bytes.utf8()) }
+            override fun onMessage(webSocket: WebSocket, text: String) { if (webSocket == ws) runCatching { handle(text) } }
+            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) { if (webSocket == ws) runCatching { handle(bytes.utf8()) } }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { if (webSocket == ws) dropped(code, reason) }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (webSocket == ws) dropped(response?.code ?: -1, t.message ?: "")
@@ -377,6 +387,7 @@ class LiveInterpreter(
                 Iraqi words: شكد = how much / how long, شلون = how, اكو/ماكو = there is / isn't, هسه = now, باچر = tomorrow, وين = where, شنو = what, انطيني = give me, زين = good, مو = not.
                 """.trimIndent(),
             )
+            append("\nWhen translating Persian into Arabic: ").append(GeminiSmart.PERSIAN_IDIOMS)
             if (names.isNotEmpty()) append("\nNames the traveller uses (people, hotel, places): ").append(names.joinToString("، ")).append('.')
         }
 

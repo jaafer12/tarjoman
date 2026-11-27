@@ -34,10 +34,28 @@ object GeminiSmart {
         // "clear Arabic, Iraqi words only where natural" stays accurate and still sounds Iraqi.
         Lang.FA ->
             "You are a live interpreter. An Iranian speaks Persian to an Iraqi traveller.\n" +
-                "Translate the MEANING accurately into clear, simple Arabic that an Iraqi understands easily. " +
+                "Translate what the Iranian MEANS accurately into clear, simple Arabic that an Iraqi understands easily. " +
                 "You may use common Iraqi words (شكد، هسه، اكو، ماكو، زين، باچر) only where they fit naturally; never invent words. " +
-                "Keep names of places, shops and banks as they are (بانک ملی = بنك ملي). Keep numbers and prices exact, with the currency (تومان or ريال)."
+                "Keep names of places, shops and banks as they are (بانک ملی = بنك ملي). Keep numbers and prices exact, with the currency (تومان or ريال).\n" +
+                PERSIAN_IDIOMS
     }
+
+    /**
+     * Colloquial Persian is full of idioms and taarof that come out absurd word by word
+     * ("قربونت برم، شرمنده‌ام" came out as "فدایت شوم، اسفنده‌ام", "سرم شلوغه" as "راسي مشغول").
+     * Tested on 12 colloquial sentences: with this list nearly all came out as an Iraqi would say them.
+     */
+    const val PERSIAN_IDIOMS =
+        "Iranians speak colloquially and use many idioms and polite formulas (taarof). Never translate these word by word: say what an Iraqi would say in the same situation. " +
+            "If you are not sure of an idiom, give its plain meaning; never invent an Arabic idiom and never leave Persian words in the Arabic.\n" +
+            "- Taarof: قابل نداره (when you ask the price or try to pay) is a polite offer, not \"free\": ما يستاهل / خليها علينا, and the price is still expected. " +
+            "خسته نباشید = الله يعطيك العافية. دستت درد نکنه = تسلم إيدك. قربونت برم / فدات شم = فدوة إلك. نوکرتم / چاکرم / مخلصیم = تدلل / حاضرين. " +
+            "بفرمایید = تفضل. چشم = على عيني. شرمنده‌ام = عذراً / سامحني. ببخشید = عفواً / إسمحلي. زحمت کشیدی = تعبناك. خواهش می‌کنم = العفو. سلامت باشی = الله يسلمك.\n" +
+            "- Everyday idioms: دمت گرم = عاشت إيدك / الله يخليك. حال کردم = انبسطت. سرم شلوغه = مشغول هواية. حالش گرفته شد = تضايق. کم آوردم = ما بقى عندي حيل. " +
+            "بی‌خیال = خليها / ولا يهمك. فدای سرت = فدوة لراسك / ولا يهمك. ول کن = اتركه. حواست باشه = دير بالك. می‌پیچونن = يقشمرون / يلفّون عليك. " +
+            "مگه دیوونه‌ای = انت مخبل؟ ردیفه = تمام / زين. جیگر = عيوني. داداش = أخوية. آبجی = خيتي. حاجی = حجي. یه دقه = دقيقة وحدة.\n" +
+            "- Spoken forms: میخوام = أريد، میشه = يصير، نمیشه = ما يصير، چنده = بيش / شكد، کجاست = وين، باشه = زين / ماشي، آره = إي، نه بابا = لا والله.\n" +
+            "Write the result as natural speech an Iraqi would say, short and warm, not formal written Arabic. Numbers stay as digits or plain words, never garbled."
 
     private fun contextText(context: List<Turn>): String =
         if (context.isEmpty()) "" else "\nThe conversation so far (for context only, do not translate it again):\n" +
@@ -114,6 +132,7 @@ object GeminiSmart {
             "What the interpreter said: $live\n" +
             "ok = true if the interpreter conveyed the same meaning, with the same names and the same numbers. Small wording differences are fine.\n" +
             "ok = false if the meaning, a name or a number is wrong or missing; then fixed = the correct translation in $target, one sentence, names kept as names." +
+            (if (from == Lang.FA) "\nA Persian idiom translated by its meaning is right, not a mistake. " + PERSIAN_IDIOMS else "") +
             namesText(names)
         val schema = JSONObject().put("type", "OBJECT")
             .put("properties", JSONObject().put("ok", JSONObject().put("type", "BOOLEAN")).put("fixed", JSONObject().put("type", "STRING")))
@@ -139,7 +158,7 @@ object GeminiSmart {
             "heard: exactly what was said, verbatim, in its own script (Persian with ی and ک; Iraqi Arabic with Iraqi spelling such as شكد، هسه، اكو). Do not correct or complete it.\n" +
             "translation: the meaning in the other language - Persian becomes clear, simple Arabic an Iraqi understands (common Iraqi words only where natural); " +
             "Arabic becomes natural everyday Tehran Persian. Keep names as names and numbers and prices exact with the currency.\n" +
-            "If the message is silent or only noise, heard and translation are empty." + namesText(names)
+            "If the message is silent or only noise, heard and translation are empty.\nFor Persian messages: " + PERSIAN_IDIOMS + namesText(names)
         val schema = JSONObject().put("type", "OBJECT")
             .put(
                 "properties",

@@ -132,6 +132,7 @@ fun App(vm: AppViewModel) {
     if (vm.showSettings) SettingsDialog(vm)
     if (vm.showUpdate) UpdateDialog(vm)
     if (vm.note != null) NoteDialog(vm, withMic)
+    vm.crashReport?.let { report -> if (!vm.showNews) CrashDialog(report, vm) }
 }
 
 @Composable
