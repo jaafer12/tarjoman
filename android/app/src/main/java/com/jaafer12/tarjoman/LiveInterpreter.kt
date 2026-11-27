@@ -74,7 +74,9 @@ class LiveInterpreter(
     private var modelIndex = 0
     private var reconnects = 0
     private var startedAt = SystemClock.uptimeMillis()
-    private var gotAnything = false
+    @Volatile private var gotAnything = false
+    /** The user tapped "done": the mic thread sends the end once connected, after the words kept while connecting. */
+    @Volatile private var endWanted = false
 
     private val heard = StringBuilder()
     private val said = StringBuilder()
@@ -97,7 +99,7 @@ class LiveInterpreter(
         // An error in these threads would close the whole app (some phones refuse the mic while
         // "Hey Google" or another app holds it), so any failure ends the session with a message instead.
         thread(name = "live-mic") {
-            try { micLoop() } catch (t: Throwable) { close("المايك مشغول أو ما يشتغل هسه. سكّر التطبيقات اللي تستخدم المايك وحاول مرة ثانية") }
+            try { micLoop() } catch (t: Throwable) { close(MIC_BUSY) }
         }
         thread(name = "live-play") {
             try { playLoop() } catch (t: Throwable) { close("ما گدرت أشغّل الصوت على هذا الهاتف") }
@@ -108,12 +110,16 @@ class LiveInterpreter(
     fun endTurn() {
         if (continuous) return
         micOn = false
-        ws?.send(JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true)).toString())
-        // If nothing comes back (nothing was said), close.
-        main.postDelayed({ if (active && heard.isEmpty() && said.isEmpty() && playQueue.isEmpty()) close(null) }, 5000)
+        // Not sent from here: tapped while still connecting, the end went out before the setup message,
+        // the server closed the session, and the app said "no connection, turn on VPN" on a good network.
+        endWanted = true
     }
 
     fun stop() = close(null)
+
+    /** Sends silence for [ms]: the app's own signal sound must not be heard as speech and translated. */
+    fun muteFor(ms: Long) { muteUntil = SystemClock.uptimeMillis() + ms }
+    @Volatile private var muteUntil = 0L
 
     val isActive get() = active
 
@@ -122,7 +128,9 @@ class LiveInterpreter(
     private fun connect() {
         ready = false
         // Debug builds only: a "live_block" file in the cache simulates a network that stalls the connection.
-        val blocked = BuildConfig.DEBUG && java.io.File(ctx.cacheDir, "live_block").isFile
+        val blocked = BuildConfig.DEBUG && (java.io.File(ctx.cacheDir, "live_block").isFile || GeminiLink.testBlocked)
+        // Debug builds only: "live_slow" makes connecting take 3 s more, like a slow VPN.
+        testDelayMs = if (BuildConfig.DEBUG && java.io.File(ctx.cacheDir, "live_slow").isFile) 3000L else 0L
         val req = try {
             Request.Builder()
                 .url(
@@ -138,26 +146,56 @@ class LiveInterpreter(
             override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send(setup()) }
             override fun onMessage(webSocket: WebSocket, text: String) { if (webSocket == ws) runCatching { handle(text) } }
             override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) { if (webSocket == ws) runCatching { handle(bytes.utf8()) } }
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { if (webSocket == ws) dropped(code, reason) }
+            // The server ending the session arrives here, not in onClosed (that comes only after we close too).
+            // Without this, a wrong key, used-up quota or Iran's blocked location waited 7 s and showed "timeout".
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                gone(webSocket, code, reason)
+                runCatching { webSocket.close(1000, null) }
+            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { gone(webSocket, code, reason) }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (webSocket == ws) dropped(response?.code ?: -1, (t.message ?: "") + " " + t.javaClass.simpleName)
+                gone(webSocket, response?.code ?: -1, (t.message ?: "") + " " + t.javaClass.simpleName)
             }
         })
+    }
+
+    /** The current socket ended: handled once, even when both "closing" and "closed" arrive. */
+    @Volatile private var goneSocket: WebSocket? = null
+    private fun gone(webSocket: WebSocket, code: Int, reason: String) {
+        synchronized(lock) {
+            if (webSocket != ws || webSocket === goneSocket) return
+            goneSocket = webSocket
+        }
+        dropped(code, reason)
     }
 
     private fun dropped(code: Int, reason: String) {
         if (!active) return
         ready = false
         when {
-            code == 401 || code == 403 || reason.contains("API key", true) -> close("مفتاح Gemini غلط أو مو مفعّل")
+            code == 401 || code == 403 || reason.contains("API key", true) -> {
+                GeminiLink.failed(GeminiVoice.KeyException())
+                close("مفتاح Gemini غلط أو مو مفعّل")
+            }
             reason.contains("quota", true) || reason.contains("exhausted", true) || code == 429 -> close("خلصت الحصة المجانية هسه، جرّب بعد شوية")
             // the newest model may be missing on some keys: try the next one before giving up
+            // Google refuses Iran's internet: no other model or retry helps, only a VPN
+            reason.contains("location", true) -> {
+                GeminiLink.failed(GeminiVoice.LocationException())
+                close(GEMINI_LOCATION)
+            }
             !gotAnything && modelIndex < MODELS.lastIndex && (code == 1008 || reason.contains("model", true) || reason.contains("not found", true)) -> {
                 modelIndex++; connect()
             }
             !ctx.isOnline() -> close("ماكو إنترنت")
             // never opened at all: the network blocks or stalls it, so let the app use the normal way
-            !gotAnything -> connectFailed(if (code > 0) "HTTP $code" else reason.trim().substringAfterLast(' ').ifEmpty { "error" })
+            !gotAnything -> connectFailed(
+                when {
+                    code >= 1000 -> "$code ${reason.take(40)}".trim() // closed by the server, with its reason
+                    code > 0 -> "HTTP $code"
+                    else -> reason.trim().substringAfterLast(' ').ifEmpty { "error" }
+                },
+            )
             // sessions last ~10 minutes: hands-free mode quietly opens a new one (only once it has worked)
             continuous && reconnects < 20 -> { reconnects++; main.postDelayed({ if (active) connect() }, 600) }
             else -> close(if (!continuous) null else "انقطع الاتصال بـ Gemini، حاول مرة ثانية")
@@ -196,6 +234,7 @@ class LiveInterpreter(
         val d = runCatching { JSONObject(text) }.getOrNull() ?: return
         if (d.has("setupComplete")) {
             ready = true; gotAnything = true; reconnects = 0
+            GeminiLink.worked()
             ui { events.onState(State.LISTENING) }
             return
         }
@@ -253,7 +292,12 @@ class LiveInterpreter(
             val from = spokenLang(h, s)
             events.onTurn(h, if (from == Lang.FA) toArabicLetters(s) else s, from, wav)
         }
-        if (continuous) events.onState(State.LISTENING) else close(null)
+        when {
+            continuous -> events.onState(State.LISTENING)
+            // nothing translated: say so instead of closing without a word
+            s.isEmpty() && playEndAt == 0L -> close(if (h.isEmpty()) NOTHING_HEARD else "ما طلعت ترجمة، عيد الجملة مرة ثانية")
+            else -> close(null)
+        }
     }
 
     private fun close(error: String?, connectFailure: String? = null) {
@@ -294,10 +338,16 @@ class LiveInterpreter(
         val fake = java.io.File(ctx.cacheDir, "live_test.pcm").takeIf { BuildConfig.DEBUG && it.isFile }
             ?.let { f -> f.readBytes().also { f.delete() } }
         var fakePos = 0
+        var failures = 0
+        var endSent = false
         try {
             rec.startRecording()
+            if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) { close(MIC_BUSY); return }
             while (active) {
                 var n = rec.read(chunk, 0, chunk.size)
+                // a mic that only returns errors used to spin here, stuck on "listening"
+                if (n < 0) { if (++failures > 20) { close(MIC_BUSY); break }; Thread.sleep(50); continue }
+                failures = 0
                 if (fake != null && n > 0) {
                     for (i in 0 until n) {
                         val j = fakePos + 2 * i
@@ -306,7 +356,7 @@ class LiveInterpreter(
                     fakePos += n * 2
                     if (fakePos > fake.size + IN_RATE * 2 * 20) n = 0
                 }
-                if (n <= 0) continue
+                if (n == 0) { Thread.sleep(20); continue }
                 var sum = 0.0
                 for (i in 0 until n) {
                     val v = chunk[i].toInt(); sum += v * v
@@ -315,7 +365,7 @@ class LiveInterpreter(
                 val rms = sqrt(sum / n)
                 val now = SystemClock.uptimeMillis()
                 // Half-duplex: while a translation plays, send silence so it is not translated back.
-                val muted = !micOn || now < playEndAt + 350 || externalSpeaking()
+                val muted = !micOn || now < playEndAt + 350 || now < muteUntil || externalSpeaking()
                 ui { events.onLevel(if (muted) 0f else (rms / 6000).toFloat().coerceIn(0f, 1f)) }
                 val out = (if (muted) zero else bytes).copyOf(n * 2)
                 // People start talking the moment they tap: keep what they say while connecting, send it once ready.
@@ -332,6 +382,12 @@ class LiveInterpreter(
                         ).toString(),
                     )
                 }
+                if (endWanted && !endSent && ready && socket != null) {
+                    endSent = true
+                    socket.send(JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true)).toString())
+                    // If nothing comes back (nothing was said), close and say so.
+                    main.postDelayed({ if (active && heard.isEmpty() && said.isEmpty() && playQueue.isEmpty()) close(NOTHING_HEARD) }, 5000)
+                }
                 if (!muted) synchronized(lock) {
                     turnAudio.write(bytes, 0, n * 2)
                     if (turnAudio.size() > IN_RATE * 2 * 30) { // keep the last 30 s only
@@ -341,7 +397,7 @@ class LiveInterpreter(
                 // One-turn mode gives up when nobody speaks.
                 if (rms > 700) quietSince = now
                 if (!continuous && micOn && heard.isEmpty() && now - quietSince > 8000 && now - startedAt > 8000) {
-                    close("ما سمعت شي، احچي بعد ما تضغط المايك")
+                    close(NOTHING_HEARD)
                 }
             }
         } finally {
@@ -393,13 +449,20 @@ class LiveInterpreter(
 
         const val CONNECT_LIMIT_MS = 7000L
 
+        const val MIC_BUSY = "المايك مشغول أو ما يشتغل هسه. سكّر التطبيقات اللي تستخدم المايك وحاول مرة ثانية"
+        const val NOTHING_HEARD = "ما سمعت شي، احچي بعد ما تضغط المايك"
+
         /**
          * IPv4 addresses first: on mobile networks whose IPv6 does not really work, the connection
          * library waits out a whole timeout on IPv6 before trying IPv4 (the "…" that hung for 10 s).
          */
         private val ipv4First = object : okhttp3.Dns {
-            override fun lookup(hostname: String) = okhttp3.Dns.SYSTEM.lookup(hostname).sortedBy { it is java.net.Inet6Address }
+            override fun lookup(hostname: String): List<java.net.InetAddress> {
+                if (testDelayMs > 0) Thread.sleep(testDelayMs)
+                return okhttp3.Dns.SYSTEM.lookup(hostname).sortedBy { it is java.net.Inet6Address }
+            }
         }
+        @Volatile private var testDelayMs = 0L
 
         private val client by lazy {
             OkHttpClient.Builder()

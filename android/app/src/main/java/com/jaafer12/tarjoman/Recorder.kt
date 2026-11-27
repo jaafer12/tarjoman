@@ -30,6 +30,7 @@ class Recorder {
         stopRequested = false
         val rate = 16000
         val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        if (minBuf <= 0) throw IllegalStateException("mic")
         val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, rate))
         if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); throw IllegalStateException("mic") }
         // The phone's own noise suppression, where it has one (taxis, bazaars, shrines are loud)
@@ -40,9 +41,19 @@ class Recorder {
         var speaking = false; var silentMs = 0; var totalMs = 0; var speechMs = 0
         try {
             rec.startRecording()
+            // Another app (or the live interpreter still letting go of it) may hold the mic for a moment.
+            if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                runCatching { rec.stop() }
+                Thread.sleep(400)
+                rec.startRecording()
+                if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw IllegalStateException("mic busy")
+            }
+            var failures = 0
             while (isActive && !stopRequested) {
                 val n = rec.read(frame, 0, frame.size)
-                if (n <= 0) continue
+                // A mic that only returns errors used to spin here forever, stuck on "listening"
+                if (n <= 0) { if (++failures > 50) throw IllegalStateException("mic read $n"); Thread.sleep(20); continue }
+                failures = 0
                 var sum = 0.0
                 for (i in 0 until n) { val s = frame[i].toInt(); sum += s * s; pcm.write(s and 0xff); pcm.write((s shr 8) and 0xff) }
                 val rms = sqrt(sum / n)

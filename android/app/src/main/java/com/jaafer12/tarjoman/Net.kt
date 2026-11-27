@@ -33,6 +33,17 @@ suspend fun httpGet(url: String, headers: Map<String, String> = emptyMap(), time
         }
     }
 
+/**
+ * The network in use now. It changes when a VPN is turned on or off, or between Wi-Fi and mobile data,
+ * so something that failed on one network can be tried again on the new one.
+ */
+fun Context.networkKey(): String? = runCatching { getSystemService(ConnectivityManager::class.java)?.activeNetwork?.toString() }.getOrNull()
+
+/** No answer at all (blocked, stalled, no route): another model on the same server will not answer either. */
+fun Throwable.isNoConnection(): Boolean =
+    this is java.net.SocketTimeoutException || this is java.net.UnknownHostException || this is java.net.ConnectException ||
+        this is java.net.NoRouteToHostException || this is javax.net.ssl.SSLException
+
 fun Context.isOnline(): Boolean {
     val cm = getSystemService(ConnectivityManager::class.java) ?: return true
     val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
@@ -42,4 +53,5 @@ fun Context.isOnline(): Boolean {
 suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { c ->
     addOnSuccessListener { c.resume(it) }
     addOnFailureListener { c.resumeWithException(it) }
+    addOnCanceledListener { c.cancel() } // otherwise a cancelled task would leave the caller waiting forever
 }

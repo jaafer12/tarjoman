@@ -20,6 +20,43 @@ import kotlinx.coroutines.launch
 /** Inside Iran, Google's AI is filtered: the connection silently stalls unless a VPN is on. */
 const val NO_GEMINI = "ما گدرت أوصل لـ Gemini. إذا أنت بإيران شغّل VPN، وإلا تأكد من الإنترنت"
 
+/** Google answered but refuses Gemini from this country (an Iranian internet address). */
+const val GEMINI_LOCATION = "Google ما يسمح بـ Gemini من إيران. شغّل VPN على دولة ثانية وحاول مرة ثانية"
+
+/** What to tell the user when a Gemini request failed. */
+fun geminiErrorText(e: Throwable?): String = when (e) {
+    is GeminiVoice.KeyException -> "مفتاح Gemini غلط أو مو مفعّل"
+    is GeminiVoice.QuotaException -> "خلصت الحصة المجانية هسه، جرّب بعد شوية"
+    is GeminiVoice.LocationException -> GEMINI_LOCATION
+    else -> NO_GEMINI
+}
+
+/** What the Gemini indicator means: said when the user taps it, or when it changes while the app is used. */
+fun linkText(s: GeminiLink.State): String = when (s) {
+    GeminiLink.State.OK -> "Gemini شغّال ✓ الترجمة الذكية والصوت الفارسي يشتغلون"
+    GeminiLink.State.BLOCKED -> "Gemini ما يوصل على هذا النت. إذا أنت بإيران شغّل VPN. لحد ما يرجع، التطبيق يترجم ويسمع بالطريقة العادية"
+    GeminiLink.State.LOCATION -> GEMINI_LOCATION
+    GeminiLink.State.BAD_KEY -> "مفتاح Gemini غلط أو مو مفعّل. غيّره من الإعدادات"
+    GeminiLink.State.OFFLINE -> "ماكو إنترنت"
+    GeminiLink.State.NO_KEY -> "ما مضاف مفتاح Gemini. أضفه من الإعدادات"
+    GeminiLink.State.UNKNOWN -> "يفحص الاتصال بـ Gemini…"
+}
+
+/** Gemini takes at most 20 MB per request, and the audio grows by a third when sent. */
+private const val MAX_NOTE_BYTES = 14_000_000
+
+/** Reads at most [limit] bytes (plus one block), so a bigger file is seen as too big without filling the memory. */
+private fun java.io.InputStream.readAtMost(limit: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(64 * 1024)
+    while (out.size() <= limit) {
+        val n = read(buf)
+        if (n < 0) break
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
+}
+
 data class ShowData(val text: String, val lang: Lang, val original: String = "")
 
 /** One half of the conversation screen: what its owner reads, in their language. */
@@ -30,6 +67,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val translator = Translator(app, store)
     val speaker = Speaker(app, store)
     private val listener = Listener(app)
+    private val cues = Cues(app)
     val version: String = BuildConfig.VERSION_NAME
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -67,8 +105,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Gemini is used for meaning-aware translation and hearing when the user has a key and is online. */
-    private fun smartReady() = store.geminiKey != null && store.smart && getApplication<Application>().isOnline()
+    /** Gemini is used for meaning-aware translation and hearing when the user has a key and Gemini answers. */
+    private fun smartReady() = store.geminiKey != null && store.smart && getApplication<Application>().isOnline() && GeminiLink.usable
 
     /** Recent exchanges, so Gemini translates with the conversation in mind. */
     private val turns = ArrayDeque<Turn>()
@@ -111,7 +149,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearInput() { input = ""; output = ""; engine = ""; error = null }
 
     // ---------- microphone ----------
-    val micAvailable: Boolean get() = listener.available
+    /**
+     * With a Gemini key the app records and hears by itself; only without one does it need the phone's
+     * speech service. Phones without Google's service (Huawei, some others) could not use the mic at all.
+     */
+    val micAvailable: Boolean get() = store.geminiKey != null || listener.available
+
+    /** The phone's own speech service is the last way to hear; some phones do not have it. */
+    private fun noSpeechService(): Boolean {
+        if (listener.available) return false
+        say(
+            if (store.geminiKey == null) "هاتفك ما بيه خدمة تعرّف على الصوت. أضف مفتاح Gemini من الإعدادات حتى التطبيق يسمع بنفسه"
+            else if (!getApplication<Application>().isOnline()) "ماكو إنترنت، وهاتفك ما بيه خدمة تعرّف على الصوت بدون نت. اكتب الجملة"
+            else if (!GeminiLink.usable) "Gemini ما يوصل هسه (شغّل VPN)، وهاتفك ما بيه خدمة تعرّف على الصوت. اكتب الجملة لحد ما يرجع"
+            else "شغّل «ترجمة ذكية» و«التقاط ذكي للصوت» من الإعدادات، لأن هاتفك ما بيه خدمة تعرّف على الصوت",
+        )
+        return true
+    }
+
+    /** The bad state the user was already told about, so the mic does not repeat it on every tap. */
+    private var hintedFor: GeminiLink.State? = null
+
+    /** The mic uses the phone's own speech service because Gemini does not answer: say it once, it hears Iraqi less well. */
+    private fun hintFallback() {
+        val s = GeminiLink.state.value
+        if (store.geminiKey == null || GeminiLink.usable || s == GeminiLink.State.OFFLINE || hintedFor == s) return
+        hintedFor = s
+        say((if (s == GeminiLink.State.BAD_KEY) "مفتاح Gemini غلط" else "Gemini ما يوصل على هذا النت (شغّل VPN)") + "، فهسه أسمعك بمايك الهاتف")
+    }
 
     // ---------- smart hearing ----------
     // Record → two Gemini models hear it in parallel: the fast one shows a draft at once, the accurate one
@@ -146,11 +211,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                say("ما گدرت أفتح المايك"); null
+                say(LiveInterpreter.MIC_BUSY); return@launch // (it also said "heard nothing" right after)
             } finally {
                 listeningOwner = null; micLevel = 0f
             }
-            if (wav == null) { say("ما سمعت شي، احچي بعد ما تضغط المايك"); return@launch }
+            if (wav == null) { say(LiveInterpreter.NOTHING_HEARD); return@launch }
             runCatching { lastRecording.writeBytes(wav); hasRecording = true }
             hearAndTranslate(wav, lang, owner, key, onDraft, onFinal)
         }
@@ -179,14 +244,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val heard = sure.getOrNull()?.takeIf { it.isNotBlank() } ?: quick
                     if (heard.isNullOrBlank()) {
                         val e = sure.exceptionOrNull() ?: fast.await().exceptionOrNull()
-                        say(
-                            when (e) {
-                                null -> "الصوت ما وضح، قرّب الهاتف من فمك واحچي مرة ثانية"
-                                is GeminiVoice.KeyException -> "مفتاح Gemini غلط أو مو مفعّل"
-                                is GeminiVoice.QuotaException -> "خلصت الحصة المجانية هسه، جرّب بعد شوية"
-                                else -> NO_GEMINI
-                            },
-                        )
+                        say(if (e == null) "الصوت ما وضح، قرّب الهاتف من فمك واحچي مرة ثانية" else geminiErrorText(e))
                         return@coroutineScope
                     }
                     hearingStage = if (lang == Lang.AR) "يترجم…" else "در حال ترجمه…"
@@ -208,7 +266,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun playRecording() {
         if (!lastRecording.isFile) return
         speakJob?.cancel()
-        speakJob = viewModelScope.launch { speaker.playFile(lastRecording) }
+        speakJob = viewModelScope.launch { if (!speaker.playFile(lastRecording)) say("ما گدرت أشغّل التسجيل") }
     }
 
     private fun mainDraft(heard: String, t: String) { input = heard; output = t; engine = "مسودة…"; provisional = true; error = null }
@@ -230,6 +288,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (listeningOwner == "main") { listener.stop(); return }
+        if (noSpeechService()) return
+        hintFallback()
         speaker.stop()
         val lang = from
         listener.start(lang, "main", object : Listener.Callbacks {
@@ -274,6 +334,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (listeningOwner == owner) { listener.stop(); return }
+        if (noSpeechService()) return
+        hintFallback()
         speaker.stop()
         listener.start(lang, owner, object : Listener.Callbacks {
             override fun onPartial(text: String) {
@@ -326,21 +388,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var lastLive: Pair<Lang, ByteArray>? = null
     var canRedo by mutableStateOf(false); private set
 
-    /** When live could not connect on this network, the normal hearing is used for 10 minutes before trying again. */
+    /**
+     * When live could not connect on this network, the normal hearing is used for 10 minutes before trying again,
+     * unless the network changes: turning a VPN on (what the message asks) lets live try again at once.
+     */
     private var liveFailedAt: Long? = null
-    private fun liveCoolingDown() = liveFailedAt?.let { android.os.SystemClock.elapsedRealtime() - it < 10 * 60_000 } == true
+    private var liveFailedNet: String? = null
+    private fun liveCoolingDown() = liveFailedAt?.let { android.os.SystemClock.elapsedRealtime() - it < 10 * 60_000 } == true &&
+        liveFailedNet == getApplication<Application>().networkKey()
 
     private fun liveReady(ignoreFailures: Boolean = false) =
-        store.geminiKey != null && store.liveVoice && getApplication<Application>().isOnline() && (ignoreFailures || !liveCoolingDown())
+        store.geminiKey != null && store.liveVoice && getApplication<Application>().isOnline() && GeminiLink.usable &&
+            (ignoreFailures || !liveCoolingDown())
 
     /** Live never connected (seen on a real phone): switch this tap to the normal hearing so the user is not stuck. */
     private fun liveFailed(owner: String, reason: String) {
         liveFailedAt = android.os.SystemClock.elapsedRealtime()
+        liveFailedNet = getApplication<Application>().networkKey()
+        GeminiLink.recheck() // does the rest of Gemini answer on this network?
         val lang = when (owner) { "main" -> from; "conv-ar" -> Lang.AR; "conv-fa" -> Lang.FA; else -> null }
         if (lang != null && smartHearingReady()) {
             say("الترجمة الفورية ما وصلت لـ Gemini ($reason). إذا أنت بإيران شغّل VPN. هسه حوّلت للطريقة العادية: احچي")
-            if (owner == "main") smartListen(lang, "main", ::mainDraft) { h, t -> mainFinal(lang, h, t) }
-            else smartListen(lang, owner, { h, t -> convDraft(lang, h, t) }, { h, t -> convFinal(lang, h, t) })
+            // a moment for the live mic to let go, or this recording could not open it
+            viewModelScope.launch {
+                delay(300)
+                if (liveOwner != null || listeningOwner != null || hearingOwner != null) return@launch
+                if (owner == "main") smartListen(lang, "main", ::mainDraft) { h, t -> mainFinal(lang, h, t) }
+                else smartListen(lang, owner, { h, t -> convDraft(lang, h, t) }, { h, t -> convFinal(lang, h, t) })
+            }
         } else {
             say("الترجمة الفورية ما وصلت لـ Gemini ($reason). إذا أنت بإيران شغّل VPN، أو استخدم زر «احچي» لكل طرف")
         }
@@ -356,7 +431,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         li = LiveInterpreter(getApplication(), key, store, continuous, object : LiveInterpreter.Events {
             override fun onState(state: LiveInterpreter.State) {
                 if (interp !== li) return
+                val before = liveState
                 liveState = state
+                // Hands-free: the phone lies on the table, so a beep and a tap say "speak now" and "stopped".
+                // (The first "speak now" sounds at the tap: what is said while connecting is kept and sent.
+                // Sounding it once connected muted the middle of a sentence already being spoken.)
+                if (owner == "hands" && store.cues) {
+                    if (state == LiveInterpreter.State.LISTENING && before == LiveInterpreter.State.SPEAKING) {
+                        li.muteFor(300) // its own beep must not be translated; people answer after it
+                        cues.listening()
+                    } else if (state == LiveInterpreter.State.CLOSED) {
+                        cues.ended()
+                    }
+                }
                 if (state == LiveInterpreter.State.CLOSED) { interp = null; liveOwner = null; liveState = null; micLevel = 0f }
             }
             override fun onLevel(level: Float) { if (interp === li) micLevel = level }
@@ -366,6 +453,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             override fun onConnectFailed(reason: String) = liveFailed(owner, reason)
         }, externalSpeaking = { speaker.speaking.value })
         interp = li
+        if (owner == "hands" && store.cues) { li.muteFor(300); cues.listening() }
         li.start()
     }
 
@@ -380,9 +468,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 when {
                     store.geminiKey == null -> "المحادثة بدون أزرار تحتاج مفتاح Gemini من الإعدادات"
                     !store.liveVoice -> "شغّل «ترجمة صوتية فورية» من الإعدادات"
-                    else -> "ماكو إنترنت"
+                    !getApplication<Application>().isOnline() -> "ماكو إنترنت"
+                    else -> "المحادثة بدون أزرار تحتاج Gemini. " + linkText(GeminiLink.state.value)
                 },
             )
+            GeminiLink.recheck() // in case the network changed a moment ago
             return
         }
         startLive("hands", continuous = true)
@@ -431,7 +521,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun verifyLive(owner: String, from: Lang, wav: ByteArray, live: String) {
         val key = store.geminiKey ?: return
-        if (!store.liveCheck) return
+        if (!store.liveCheck || !GeminiLink.usable) return
         verifyJob?.cancel()
         verifyJob = viewModelScope.launch {
             verifying = true
@@ -464,6 +554,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val (lang, wav) = lastLive ?: return
         val key = store.geminiKey ?: return
         if (hearingOwner != null) return
+        if (!GeminiLink.usable) { say(linkText(GeminiLink.state.value)); GeminiLink.recheck(); return }
         if (!handsFree) stopLive() // hands-free keeps listening; the mic is muted while the answer plays
         stopSpeaking()
         canRedo = false
@@ -496,17 +587,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeNote() { noteJob?.cancel(); recorder?.stop(); stopSpeaking(); note = null; listeningOwner = null; micLevel = 0f }
 
-    private fun noteError(e: Throwable?): String = when (e) {
-        is GeminiVoice.KeyException -> "مفتاح Gemini غلط أو مو مفعّل"
-        is GeminiVoice.QuotaException -> "خلصت الحصة المجانية هسه، جرّب بعد شوية"
-        else -> if (getApplication<Application>().isOnline()) "ما گدرت أوصل لـ Gemini. إذا أنت بإيران شغّل VPN وحاول مرة ثانية" else "ماكو إنترنت"
-    }
+    private fun noteError(e: Throwable?): String =
+        if (!getApplication<Application>().isOnline()) "ماكو إنترنت" else geminiErrorText(e)
 
     /** A voice message shared from WhatsApp: the fast model shows its words at once, the accurate one confirms them. */
     fun openSharedAudio(uri: android.net.Uri, type: String?) {
         stopAll(); noteJob?.cancel()
         note = Note(incoming = true, stage = "يسمع الرسالة…")
         val key = store.geminiKey ?: run { note = Note(incoming = true, error = "ترجمة الرسائل الصوتية تحتاج مفتاح Gemini من الإعدادات"); return }
+        if (!GeminiLink.usable) { note = Note(incoming = true, error = noteError(GeminiLink.error())); GeminiLink.recheck(); return }
         noteJob = viewModelScope.launch {
             val app = getApplication<Application>()
             val (bytes, name) = try {
@@ -514,14 +603,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val name = runCatching {
                         app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
                     }.getOrNull()
-                    (app.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("empty")) to name
+                    // Read no more than the limit: a very long recording (~100 MB) read whole closed the app (out of memory)
+                    (app.contentResolver.openInputStream(uri)?.use { it.readAtMost(MAX_NOTE_BYTES) } ?: error("empty")) to name
                 }
             } catch (e: CancellationException) { throw e } catch (_: Exception) {
                 note = Note(incoming = true, error = "ما گدرت أفتح الملف الصوتي"); return@launch
             }
-            if (bytes.size > 18_000_000) { note = Note(incoming = true, error = "الرسالة طويلة كلش (أكثر من ١٥ دقيقة تقريباً)"); return@launch }
+            if (bytes.size > MAX_NOTE_BYTES) { note = Note(incoming = true, error = "الرسالة طويلة كلش، ما تنبعث للترجمة"); return@launch }
             val mime = VoiceNote.mimeFor(type, name)
-            val original = java.io.File(notesDir, "incoming." + mime.substringAfter('/')).apply { writeBytes(bytes) }
+            val original = runCatching {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    java.io.File(notesDir, "incoming." + mime.substringAfter('/')).apply { writeBytes(bytes) }
+                }
+            }.getOrNull()
             note = Note(incoming = true, stage = "يسمع الرسالة…", original = original)
             coroutineScope {
                 val accurate = async { runCatching { withTimeout(60_000) { GeminiSmart.hearNote(bytes, mime, key, GeminiSmart.HEAR_ACCURATE, store.names) } } }
@@ -547,6 +641,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun recordNote() {
         if (listeningOwner == "note") { recorder?.stop(); return }
         val key = store.geminiKey ?: run { say("الرسائل الصوتية تحتاج مفتاح Gemini من الإعدادات"); return }
+        // say it before recording, not after the user has spoken a whole message for nothing
+        if (!GeminiLink.usable) { note = Note(incoming = false, error = noteError(GeminiLink.error())); GeminiLink.recheck(); return }
         stopAll(); noteJob?.cancel()
         val r = Recorder()
         recorder = r
@@ -597,7 +693,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun playNote(original: Boolean) {
         val f = (if (original) note?.original else note?.file) ?: return
-        speakJob?.cancel(); speakJob = viewModelScope.launch { speaker.playFile(f) }
+        speakJob?.cancel()
+        speakJob = viewModelScope.launch {
+            // older phones cannot play WhatsApp's opus files: this used to close the app
+            if (!speaker.playFile(f)) say("هذا الهاتف ما يگدر يشغّل الملف الأصلي. الترجمة موجودة فوگ")
+        }
     }
 
     fun sendNote() {
@@ -611,7 +711,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadReplies() {
         val key = store.geminiKey ?: return
-        if (!store.quickReplies) return
+        if (!store.quickReplies || !GeminiLink.usable) return
         repliesJob?.cancel()
         repliesJob = viewModelScope.launch {
             replies = runCatching { GeminiSmart.replies(turns.toList(), key) }.getOrDefault(emptyList())
@@ -696,6 +796,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun changeLiveCheck(v: Boolean) { liveCheck = v; store.liveCheck = v; if (!v) verifyJob?.cancel() }
     fun changeLiveVoice(v: Boolean) { liveVoice = v; store.liveVoice = v; if (!v) stopLive() }
     fun changeQuickReplies(v: Boolean) { quickReplies = v; store.quickReplies = v; if (!v) dismissReplies() }
+    var cuesOn by mutableStateOf(store.cues); private set
+    fun changeCues(v: Boolean) { cuesOn = v; store.cues = v; if (v) cues.listening() } // let the user hear it
     val names: String get() = store.names.joinToString("\n")
     fun changeNames(text: String) { store.names = text.split('\n', '،', ',').map { it.trim() }.filter { it.isNotEmpty() } }
 
@@ -714,16 +816,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun saveKey(k: String) {
         store.geminiKey = k.ifBlank { null }
         hasKey = store.geminiKey != null
+        liveFailedAt = null // a new key deserves a fresh try
+        hintedFor = null
+        GeminiLink.keyChanged()
         if (hasKey) testVoice()
     }
 
-    fun removeKey() { store.geminiKey = null; hasKey = false; say("انحذف المفتاح") }
+    fun removeKey() { store.geminiKey = null; hasKey = false; GeminiLink.keyChanged(); say("انحذف المفتاح") }
 
-    fun aiErrorText(): String = when (speaker.lastAiError) {
-        is GeminiVoice.KeyException -> "مفتاح Gemini غلط أو مو مفعّل"
-        is GeminiVoice.QuotaException -> "خلصت الحصة المجانية هسه، جرّب بعد شوية"
-        else -> NO_GEMINI
+    // ---------- Gemini connection indicator ----------
+    /** The user tapped the indicator: check now and say what it means (the change itself is not announced twice). */
+    @Volatile private var manualCheck = false
+
+    fun recheckGemini() {
+        if (manualCheck) return
+        manualCheck = true
+        viewModelScope.launch {
+            val s = try { GeminiLink.checkNow() } finally { manualCheck = false }
+            if (s == GeminiLink.State.OK) hintedFor = null
+            say(linkText(s))
+        }
     }
+
+    /** Called on any thread when the check changes its mind. */
+    private val linkListener: (GeminiLink.State, GeminiLink.State) -> Unit = { from, to ->
+        if (!manualCheck) viewModelScope.launch { linkChanged(from, to) }
+    }
+
+    private fun linkChanged(from: GeminiLink.State, to: GeminiLink.State) {
+        if (to == GeminiLink.State.OK) hintedFor = null
+        val bad = listOf(GeminiLink.State.BLOCKED, GeminiLink.State.LOCATION, GeminiLink.State.BAD_KEY)
+        val liveJustSaidIt = liveFailedAt?.let { android.os.SystemClock.elapsedRealtime() - it < 15_000 } == true
+        when {
+            // it stopped answering while in use (the VPN dropped): say what the app does now
+            from == GeminiLink.State.OK && to in bad && !liveJustSaidIt -> { hintedFor = to; say(linkText(to)) }
+            // the VPN came on
+            from in bad && to == GeminiLink.State.OK -> say("رجع Gemini يشتغل ✓")
+        }
+    }
+
+    fun aiErrorText(): String = geminiErrorText(speaker.lastAiError)
 
     fun testVoice() {
         if (voiceTesting) return
@@ -742,12 +874,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!hasKey) { say("أضف مفتاح Gemini أولاً"); return }
         viewModelScope.launch {
             val todo = phraseTexts.filterNot { speaker.hasAiVoice(it, Lang.FA) }
+            var failures = 0
             for ((i, t) in todo.withIndex()) {
                 prefetch = i to todo.size
-                if (speaker.aiFile(t, Lang.FA) == null) {
-                    if (speaker.lastAiError is GeminiVoice.QuotaException) { delay(20_000); speaker.aiFile(t, Lang.FA) }
-                    if (speaker.lastAiError is GeminiVoice.KeyException || !getApplication<Application>().isOnline()) { say(aiErrorText()); break }
-                }
+                var f = speaker.aiFile(t, Lang.FA)
+                if (f == null && speaker.lastAiError is GeminiVoice.QuotaException) { delay(20_000); f = speaker.aiFile(t, Lang.FA) }
+                failures = if (f == null) failures + 1 else 0
+                val e = speaker.lastAiError
+                // Without a VPN in Iran every phrase waited out its own timeout: stop and say why instead.
+                if (f == null && (e is GeminiVoice.KeyException || e is GeminiVoice.LocationException || e?.isNoConnection() == true ||
+                        failures >= 3 || !getApplication<Application>().isOnline())
+                ) { say(aiErrorText()); break }
                 countCached()
             }
             prefetch = null
@@ -815,6 +952,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        GeminiLink.onChange = linkListener
+        GeminiLink.start(app) { store.geminiKey }
         if (store.lastSeenVersion != version) showNews = true // marked seen when the window is closed
         refreshOffline()
         countCached()
@@ -823,5 +962,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopAll() { stopLive(); listener.cancel(); recJob?.cancel(); recorder?.stop(); listeningOwner = null; hearingOwner = null; micLevel = 0f; stopSpeaking() }
 
-    override fun onCleared() { stopLive(); listener.cancel(); speaker.release() }
+    override fun onCleared() {
+        stopLive(); listener.cancel(); speaker.release(); cues.release()
+        if (GeminiLink.onChange === linkListener) GeminiLink.onChange = null
+    }
 }

@@ -10,7 +10,9 @@ enum class Lang(val code: String, val label: String, val speechTag: String) {
     val locale: Locale get() = Locale.forLanguageTag(speechTag)
 
     companion object {
-        private val faOnly = Regex("[یکپچژگ]") // ی ک پ چ ژ گ
+        // ی ک پ ژ are Persian only. Not چ and گ: Iraqis write them too (شگد، باچر، گلت), and typing
+        // them flipped the app to Persian, so the Arabic was translated as if it were Persian.
+        private val faOnly = Regex("[یکپژ]") // ی ک پ ژ
         private val arOnly = Regex("[يكةى]")             // ي ك ة ى
 
         /** Switches direction when the text is clearly in the other language. */

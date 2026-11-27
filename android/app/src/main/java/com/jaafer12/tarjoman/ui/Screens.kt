@@ -512,7 +512,7 @@ fun HistoryScreen(vm: AppViewModel) {
                 )
             }
         }
-        items(list, key = { it.ts.toString() + it.src }) { h ->
+        items(list, key = { "${it.ts}|${it.from.code}|${it.src}" }) { h ->
             Surface(onClick = { vm.show = ShowData(h.out, h.from.other, h.src); vm.speak(h.out, h.from.other) }, shape = RoundedCornerShape(18.dp), color = c.surface, shadowElevation = 1.dp) {
                 Row(Modifier.padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

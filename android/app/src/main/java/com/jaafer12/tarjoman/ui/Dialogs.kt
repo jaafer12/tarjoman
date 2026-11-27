@@ -29,7 +29,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
@@ -56,8 +54,7 @@ fun ShowDialog(data: ShowData, vm: AppViewModel) {
     val c = MaterialTheme.colorScheme
     var flipped by remember { mutableStateOf(false) }
     val speaking by vm.speaker.speaking.collectAsState()
-    val view = LocalView.current
-    DisposableEffect(Unit) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
+    // the screen is kept on by App() while this is shown
     Dialog(onDismissRequest = { vm.show = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = c.background) {
             Column(
@@ -300,6 +297,7 @@ private fun AiVoiceSection(vm: AppViewModel) {
     )
     SwitchRow("ترجمة صوتية فورية", "مثل المترجم البشري: الصوت المترجم يطلع بعد ثانية من ما تسكت. إذا طفّيته، يرجع للالتقاط الدقيق البطيء", vm.liveVoice, vm::changeLiveVoice)
     SwitchRow("تأكيد تلقائي للترجمة الفورية", "بعد كل جملة، الموديل الدقيق يعيد يسمعها. إذا لگى غلط بالمعنى أو اسم أو رقم، يقرا التصحيح", vm.liveCheck, vm::changeLiveCheck)
+    SwitchRow("صفرة واهتزاز بالمحادثة بدون أزرار", "الهاتف على الطاولة وما أحد يباوع عليه: صفرة واهتزاز لما يبدأ يسمع، وصفرتين لما يوقف", vm.cuesOn, vm::changeCues)
     SwitchRow("ردود سريعة مقترحة", "بعد ما الإيراني يحچي، تطلع ٣ ردود تضغط عليها", vm.quickReplies, vm::changeQuickReplies)
     SwitchRow("ترجمة ذكية تفهم المعنى", "تفهم اللهجة العراقية وتترجم مثل مترجم حقيقي، مو كلمة بكلمة", vm.smart, vm::changeSmart)
     SwitchRow("التقاط ذكي للصوت", "Gemini يسمع كلامك نفسه: أدق بكثير ويا اللهجة العراقية. يوقف لحاله لمن تسكت", vm.smartHearing, vm::changeSmartHearing)

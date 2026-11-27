@@ -39,6 +39,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
@@ -58,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.jaafer12.tarjoman.AppViewModel
+import com.jaafer12.tarjoman.GeminiLink
 import com.jaafer12.tarjoman.R
 import kotlinx.coroutines.launch
 
@@ -83,13 +87,19 @@ fun App(vm: AppViewModel) {
     }
     val withMic: WithMic = { action ->
         when {
-            !vm.micAvailable -> scope.launch { snack.showSnackbar("هاتفك ما بيه خدمة تعرّف على الصوت. ثبّت تطبيق Google") }
+            !vm.micAvailable -> scope.launch { snack.showSnackbar("هاتفك ما بيه خدمة تعرّف على الصوت. أضف مفتاح Gemini من الإعدادات حتى التطبيق يسمع بنفسه") }
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> action()
             else -> { pendingMic = action; permission.launch(Manifest.permission.RECORD_AUDIO) }
         }
     }
 
     var bannerClosed by rememberSaveable { mutableStateOf(false) }
+
+    // The screen stays on while the app listens, translates or shows big text. In hands-free mode the phone
+    // lies between two people: when the screen timed out, the app stopped and the conversation was cut.
+    val view = LocalView.current
+    val keepOn = vm.show != null || vm.liveOwner != null || vm.listeningOwner != null || vm.hearingOwner != null
+    SideEffect { view.keepScreenOn = keepOn }
 
     Scaffold(
         topBar = { TopBar(vm) },
@@ -147,11 +157,15 @@ private fun TopBar(vm: AppViewModel) {
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text("ترجمان", style = MaterialTheme.typography.headlineSmall, color = Color.White)
-                Text(
-                    "v" + vm.version, fontSize = 12.sp, color = Color.White.copy(alpha = .8f),
-                    style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Ltr),
-                    modifier = Modifier.clickable { vm.showNews = true },
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "v" + vm.version, fontSize = 12.sp, color = Color.White.copy(alpha = .8f),
+                        style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Ltr),
+                        modifier = Modifier.clickable { vm.showNews = true },
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    GeminiIndicator(vm)
+                }
             }
             Box {
                 IconButton(onClick = { if (vm.update != null) vm.showUpdate = true else vm.checkUpdate(true) }) {
@@ -165,6 +179,33 @@ private fun TopBar(vm: AppViewModel) {
 }
 
 private fun Color.luminance(): Float = 0.299f * red + 0.587f * green + 0.114f * blue
+
+/**
+ * Whether Gemini answers on this network, always in sight: in Iran it decides between the smart way and
+ * the normal one. Tap = check again now (after turning a VPN on, for example).
+ */
+@Composable
+private fun GeminiIndicator(vm: AppViewModel) {
+    val state by GeminiLink.state.collectAsState()
+    val checking by GeminiLink.checking.collectAsState()
+    if (state == GeminiLink.State.NO_KEY) return
+    val (label, dot) = when {
+        checking || state == GeminiLink.State.UNKNOWN -> "يفحص Gemini…" to Color.White.copy(alpha = .6f)
+        state == GeminiLink.State.OK -> "Gemini شغّال" to Color(0xFF7CE38B)
+        state == GeminiLink.State.BAD_KEY -> "مفتاح Gemini غلط" to Color(0xFFFF8A80)
+        state == GeminiLink.State.OFFLINE -> "ماكو إنترنت" to Color.White.copy(alpha = .6f)
+        else -> "Gemini يحتاج VPN" to Saffron
+    }
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).clickable { vm.recheckGemini() }
+            .background(Color.White.copy(alpha = .12f)).padding(horizontal = 8.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
+        Spacer(Modifier.width(5.dp))
+        Text(label, fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
+    }
+}
 
 @Composable
 private fun UpdateBanner(version: String, note: String?, onOpen: () -> Unit, onClose: () -> Unit) {

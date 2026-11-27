@@ -20,6 +20,9 @@ data class Turn(val from: Lang, val text: String, val translation: String)
 object GeminiSmart {
     private val MODELS = listOf("gemini-flash-lite-latest", "gemini-flash-latest")
 
+    /** The model [GeminiLink] asks to count a word, to see whether Gemini answers. */
+    val PROBE_MODEL get() = MODELS[0]
+
     private const val IRAQI_HINTS =
         "Iraqi words: شكد=how much, شلون=how, اكو/ماكو=there is/isn't, هسه=now, باچر=tomorrow, اريد=I want, " +
             "وين=where, شنو=what, ليش=why, زين=good, عيوني/حجي/خالة=friendly address, انطيني=give me, جنط=suitcase, " +
@@ -215,7 +218,10 @@ object GeminiSmart {
                 return post(m, body, key, timeoutMs)
             } catch (e: GeminiVoice.KeyException) {
                 throw e
+            } catch (e: GeminiVoice.LocationException) {
+                throw e
             } catch (e: Exception) {
+                if (e.isNoConnection()) throw e // same server: the other model will not answer either
                 last = e
             }
         }
@@ -223,7 +229,7 @@ object GeminiSmart {
     }
 
     private suspend fun post(model: String, body: JSONObject, key: String, timeoutMs: Int): String = withContext(Dispatchers.IO) {
-        val c = URI("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").toURL().openConnection() as HttpURLConnection
+        val c = URI("https://${GeminiLink.host}/v1beta/models/$model:generateContent").toURL().openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
             c.connectTimeout = 8000
@@ -232,14 +238,15 @@ object GeminiSmart {
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             c.setRequestProperty("x-goog-api-key", key)
             c.outputStream.use { it.write(body.toString().toByteArray()) }
-            when (c.responseCode) {
-                401, 403 -> throw GeminiVoice.KeyException()
-                429 -> throw GeminiVoice.QuotaException()
-                !in 200..299 -> throw IOException("HTTP ${c.responseCode}")
-            }
+            // a wrong key answers 400, which was shown as "no connection, turn on VPN"
+            if (c.responseCode !in 200..299) throw GeminiVoice.failure(c)
+            GeminiLink.worked()
             val json = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
             val parts = json.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
             buildString { for (i in 0 until parts.length()) append(parts.getJSONObject(i).optString("text")) }
+        } catch (e: Exception) {
+            GeminiLink.failed(e)
+            throw e
         } finally {
             c.disconnect()
         }

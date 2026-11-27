@@ -27,6 +27,8 @@ class Store(ctx: Context) {
     var liveVoice: Boolean get() = bool("liveVoice", true); set(v) = put("liveVoice", v)
     /** After each live translation, the accurate model re-hears it and speaks a correction if it was wrong. */
     var liveCheck: Boolean get() = bool("liveCheck", true); set(v) = put("liveCheck", v)
+    /** Hands-free conversation beeps and vibrates when it starts listening and when it stops. */
+    var cues: Boolean get() = bool("cues", true); set(v) = put("cues", v)
     /** After the other person speaks, suggest three short replies to tap. */
     var quickReplies: Boolean get() = bool("quickReplies", true); set(v) = put("quickReplies", v)
     /** Names the interpreter should keep as names (the user's name, hotel, companions, places). */

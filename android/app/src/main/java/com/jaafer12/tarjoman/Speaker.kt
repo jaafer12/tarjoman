@@ -7,6 +7,7 @@ import android.media.MediaPlayer
 import android.media.audiofx.LoudnessEnhancer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -30,6 +31,12 @@ class Speaker(private val ctx: Context, private val store: Store) {
     private var enhancer: LoudnessEnhancer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    /** The playback now waiting to finish, so [stop] can end it (a released player never reports "done"). */
+    private var waiting: CancellableContinuation<Boolean>? = null
+    /** Bumped by every new sound and by [stop]: an older, stopped request must not keep playing or reset the state. */
+    private var gen = 0
+    /** The media volume before "loud" raised it, restored once the last sound ends. */
+    private var savedVolume: Int? = null
 
     init {
         tts = TextToSpeech(ctx) { status -> ttsReady = status == TextToSpeech.SUCCESS }
@@ -39,11 +46,18 @@ class Speaker(private val ctx: Context, private val store: Store) {
     suspend fun speak(text: String, lang: Lang): Boolean {
         if (text.isBlank()) return true
         stop()
+        val my = ++gen
         _speaking.value = true
-        val savedVolume = boostVolume()
+        boostVolume()
         try {
             // 1) Gemini AI voice (saved after the first time, so it replays offline)
-            aiFile(text, lang)?.let { play(it); return true }
+            for (attempt in 1..2) { // a damaged saved voice is deleted and made again once
+                val f = aiFile(text, lang) ?: break
+                if (gen != my) return true // stopped while the voice was being made
+                if (play(f) || gen != my) return true
+                f.delete()
+            }
+            if (gen != my) return true
             // 2) Google's free voice has Arabic but no Persian (it answers 400): Persian falls back to the phone's engine.
             if (lang == Lang.FA) return systemSpeak(text, lang)
             val files = try {
@@ -53,30 +67,42 @@ class Speaker(private val ctx: Context, private val store: Store) {
             } catch (_: Exception) {
                 null
             }
+            if (gen != my) return true
             if (files != null) {
-                files.forEach { play(it) }
-                return true
+                var played = false
+                for (f in files) {
+                    if (play(f)) played = true else if (gen == my) f.delete()
+                    if (gen != my) return true
+                }
+                if (played) return true
             }
             return systemSpeak(text, lang)
         } finally {
-            restoreVolume(savedVolume)
-            _speaking.value = false
+            if (gen == my) { restoreVolume(); _speaking.value = false }
         }
     }
 
-    /** Plays any audio file (used to replay the user's own recording), without the volume boost. */
-    suspend fun playFile(f: File) {
+    /**
+     * Plays any audio file (the user's own recording, a voice message), without the volume boost.
+     * Returns false when this phone cannot play it (older phones cannot play WhatsApp's .opus files).
+     */
+    suspend fun playFile(f: File): Boolean {
         stop()
+        val my = ++gen
         _speaking.value = true
-        try { play(f) } finally { _speaking.value = false }
+        try { return play(f) || gen != my } finally { if (gen == my) _speaking.value = false }
     }
 
     fun stop() {
+        gen++
         player?.runCatching { stop(); release() }
         player = null
         enhancer?.runCatching { release() }
         enhancer = null
         tts?.stop()
+        waiting?.let { if (it.isActive) it.resume(false) }
+        waiting = null
+        restoreVolume()
         _speaking.value = false
     }
 
@@ -110,9 +136,11 @@ class Speaker(private val ctx: Context, private val store: Store) {
         if (f.isFile && f.length() > 1000) return f
         val key = store.geminiKey ?: return null
         if (!ctx.isOnline()) return null
+        // Gemini does not answer on this network (Iran without a VPN): say so now instead of waiting ~10 s
+        if (!GeminiLink.usable) { lastAiError = GeminiLink.error(); return null }
         return try {
             val bytes = GeminiVoice.synthesize(text.trim(), lang, key, store.maleVoice, store.slow)
-            f.writeBytes(bytes)
+            writeAtomically(f, bytes)
             lastAiError = null
             f
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -121,6 +149,13 @@ class Speaker(private val ctx: Context, private val store: Store) {
             lastAiError = e
             null
         }
+    }
+
+    /** A file half-written when the app was closed would be "saved" but unplayable: write aside, then rename. */
+    private fun writeAtomically(f: File, bytes: ByteArray) {
+        val tmp = File(f.path + ".part")
+        tmp.writeBytes(bytes)
+        if (!tmp.renameTo(f)) { f.writeBytes(bytes); tmp.delete() }
     }
 
     private fun sha1(s: String) = MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -134,25 +169,41 @@ class Speaker(private val ctx: Context, private val store: Store) {
         val url = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${lang.code}&ttsspeed=$speed&q=${enc(chunk)}"
         val bytes = httpGet(url, mapOf("Referer" to "https://translate.google.com/"))
         if (bytes.size < 500) error("empty audio")
-        f.writeBytes(bytes)
+        writeAtomically(f, bytes)
         return f
     }
 
-    private suspend fun play(f: File) = suspendCancellableCoroutine { c ->
+    /**
+     * Plays one file to the end. Returns false when it cannot be played: a file the phone does not
+     * support or a damaged one used to throw here and close the whole app.
+     */
+    private suspend fun play(f: File): Boolean = suspendCancellableCoroutine { c ->
         val mp = MediaPlayer()
+        fun done(ok: Boolean) {
+            runCatching { mp.release() }
+            if (player === mp) { player = null; enhancer?.runCatching { release() }; enhancer = null }
+            if (waiting === c) waiting = null
+            if (c.isActive) c.resume(ok)
+        }
+        try {
+            mp.setAudioAttributes(
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
+            )
+            mp.setDataSource(f.absolutePath)
+            mp.prepare()
+        } catch (_: Exception) {
+            done(false)
+            return@suspendCancellableCoroutine
+        }
         player = mp
-        mp.setAudioAttributes(
-            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
-        )
-        mp.setDataSource(f.absolutePath)
-        mp.setOnCompletionListener { if (c.isActive) c.resume(Unit) }
-        mp.setOnErrorListener { _, _, _ -> if (c.isActive) c.resume(Unit); true }
-        mp.prepare()
+        waiting = c
+        mp.setOnCompletionListener { done(true) }
+        mp.setOnErrorListener { _, _, _ -> done(false); true }
         if (store.slow && f.name.endsWith(".wav")) runCatching { mp.playbackParams = mp.playbackParams.setSpeed(0.8f) }
         if (store.loud) runCatching {
             enhancer = LoudnessEnhancer(mp.audioSessionId).apply { setTargetGain(900); enabled = true }
         }
-        mp.start()
+        try { mp.start() } catch (_: Exception) { done(false); return@suspendCancellableCoroutine }
         c.invokeOnCancellation { runCatching { mp.stop(); mp.release() } }
     }
 
@@ -165,6 +216,7 @@ class Speaker(private val ctx: Context, private val store: Store) {
             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(id: String?) {}
                 override fun onDone(id: String?) { if (c.isActive) c.resume(true) }
+                override fun onStop(id: String?, interrupted: Boolean) { if (c.isActive) c.resume(true) } // stopped by the user
                 @Deprecated("Deprecated in Java")
                 override fun onError(id: String?) { if (c.isActive) c.resume(false) }
             })
@@ -173,18 +225,20 @@ class Speaker(private val ctx: Context, private val store: Store) {
         }
     }
 
-    private fun boostVolume(): Int? {
-        if (!store.loud) return null
-        return runCatching {
+    private fun boostVolume() {
+        if (!store.loud || savedVolume != null) return
+        runCatching {
             val cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
             val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             val target = (max * 0.9).toInt()
-            if (cur < target) { audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0); cur } else null
-        }.getOrNull()
+            if (cur < target) { audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0); savedVolume = cur }
+        }
     }
 
-    private fun restoreVolume(v: Int?) {
-        if (v != null) runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0) }
+    private fun restoreVolume() {
+        val v = savedVolume ?: return
+        savedVolume = null
+        runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0) }
     }
 
     fun release() {
