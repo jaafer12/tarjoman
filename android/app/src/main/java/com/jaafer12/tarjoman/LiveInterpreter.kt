@@ -491,6 +491,9 @@ class LiveInterpreter(
                 """.trimIndent(),
             )
             append('\n').append(Iraqi.WORDS).append(Iraqi.mineText())
+            // Tested on 10 noisy Iraqi clips: with the example sentences 10 were translated right, without 8
+            // ("خوما الكيا تطلع هسه" came out as "the owner of the property" instead of "the minibus").
+            append('\n').append(Iraqi.EXAMPLES)
             append("\nWhen translating Persian into Arabic: ").append(GeminiSmart.PERSIAN_IDIOMS)
             if (names.isNotEmpty()) append("\nNames the traveller uses (people, hotel, places): ").append(names.joinToString("، ")).append('.')
         }
