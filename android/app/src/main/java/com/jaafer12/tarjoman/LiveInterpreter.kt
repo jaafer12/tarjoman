@@ -487,9 +487,9 @@ class LiveInterpreter(
                 Translate the full meaning, not word by word. Say only the translation, nothing else. If you hear only noise, say nothing.
                 Names: recognise proper names the way a human interpreter does - people, hotels, streets, squares, shrines, shops, banks, cities. Never translate a name word by word: say it as a name, in the other language's usual form if it has one (امام رضا = الإمام الرضا، میدان آزادی = ساحة آزادي، بانک ملی = بنك ملي), otherwise as it sounds. Titles stay polite (آقای رضایی = السيد رضائي، حاج = حجي).
                 Numbers and prices: repeat them exactly as heard, with the currency (تومان / ریال / دينار). Never change a number.
-                Iraqi words: شكد = how much / how long, شلون = how, اكو/ماكو = there is / isn't, هسه = now, باچر = tomorrow, وين = where, شنو = what, انطيني = give me, زين = good, مو = not.
                 """.trimIndent(),
             )
+            append('\n').append(Iraqi.WORDS).append(Iraqi.mineText())
             append("\nWhen translating Persian into Arabic: ").append(GeminiSmart.PERSIAN_IDIOMS)
             if (names.isNotEmpty()) append("\nNames the traveller uses (people, hotel, places): ").append(names.joinToString("، ")).append('.')
         }

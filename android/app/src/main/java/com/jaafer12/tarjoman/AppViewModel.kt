@@ -122,6 +122,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun swap() {
         val prev = output
         changeFrom(from.other)
+        heardArabic(null)
         if (prev.isNotBlank()) { input = prev; submit() } else { output = ""; engine = "" }
     }
 
@@ -134,8 +135,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val r = translator.translate(text, from, smart = smart && smartReady(), context = turns.toList())
             output = r.text; engine = r.engine; provisional = partial; error = null
             if (partial) return
-            if (commit) { addHistory(text.trim(), r.text, from); remember(from, text.trim(), r.text) }
-            else hJob = viewModelScope.launch { delay(2500); addHistory(text.trim(), r.text, from); remember(from, text.trim(), r.text) }
+            if (commit) { addHistory(text.trim(), r.text, from); remember(from, text.trim(), r.text); learnFix(text) }
+            else hJob = viewModelScope.launch { delay(2500); addHistory(text.trim(), r.text, from); remember(from, text.trim(), r.text); learnFix(text) }
             if (speakAfter && store.autoSpeak) speak(r.text, from.other)
         } catch (e: CancellationException) {
             throw e
@@ -146,7 +147,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun clearInput() { input = ""; output = ""; engine = ""; error = null }
+    fun clearInput() { input = ""; output = ""; engine = ""; error = null; heardArabic(null) }
+
+    // ---------- the traveller's own words ----------
+    // When Gemini (or the phone) heard an Arabic sentence and the user then fixes a word in it, the fix is
+    // kept and sent with every later recording, so the same word is heard right next time.
+    private var heardText: String? = null
+    private var learnedNow: List<Pair<String, String>> = emptyList()
+
+    private fun heardArabic(text: String?) { heardText = text?.takeIf { it.isNotBlank() }; learnedNow = emptyList() }
+
+    private fun learnFix(text: String) {
+        val heard = heardText ?: return
+        if (from != Lang.AR) return
+        val fixes = Iraqi.corrections(heard, text)
+        if (fixes == learnedNow) return
+        // A later edit of the same sentence replaces what the earlier one taught (it may have been half typed).
+        val kept = Iraqi.parse(store.myWords).filter { it !in learnedNow }
+        val new = fixes.filter { it !in kept }
+        learnedNow = new
+        val all = (kept + new).takeLast(Iraqi.MAX_MINE)
+        store.myWords = Iraqi.format(all); Iraqi.mine = all; myWords = store.myWords
+        if (new.isNotEmpty()) say("حفظت: " + new.joinToString("، ") { "«${it.second}» مو «${it.first}»" } + ". المرة الجاية يسمعها صح")
+    }
+
+    var myWords by mutableStateOf(store.myWords); private set
+    fun changeMyWords(text: String) {
+        myWords = text; store.myWords = text; Iraqi.mine = Iraqi.parse(text); learnedNow = emptyList()
+    }
 
     // ---------- microphone ----------
     /**
@@ -271,6 +299,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun mainDraft(heard: String, t: String) { input = heard; output = t; engine = "مسودة…"; provisional = true; error = null }
     private fun mainFinal(lang: Lang, heard: String, t: String) {
+        heardArabic(if (lang == Lang.AR) heard else null)
         input = heard; output = t; engine = "Gemini ذكي"; provisional = false; error = null
         addHistory(heard, t, lang)
         if (store.autoSpeak) speak(t, lang.other)
@@ -298,6 +327,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 tJob?.cancel(); tJob = viewModelScope.launch { delay(200); translateNow(partial = true) }
             }
             override fun onFinal(text: String) {
+                heardArabic(if (lang == Lang.AR) text else null)
                 input = text
                 tJob?.cancel(); tJob = viewModelScope.launch { translateNow(commit = true, speakAfter = true) }
             }
@@ -503,6 +533,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         remember(from, h, said)
         if (owner == "main") {
             changeFrom(from)
+            heardArabic(if (from == Lang.AR) heard else null)
             input = h; output = said; engine = "Gemini مباشر"; provisional = false; error = null
             addHistory(h, said, from)
             lastSpoken[from.other] = said
@@ -530,7 +561,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (sure.isNullOrBlank()) return@launch
                 val fixed = try { GeminiSmart.check(sure, live, from, key, store.names) } catch (e: CancellationException) { throw e } catch (_: Exception) { return@launch }
                 if (fixed == null) { // right: say so quietly
-                    if (owner == "main" && output == live) { input = sure; engine = "Gemini مباشر ✓ متأكد" }
+                    if (owner == "main" && output == live) { input = sure; if (from == Lang.AR) heardArabic(sure); engine = "Gemini مباشر ✓ متأكد" }
                     else if (owner != "main") setSide(from, ConvSide(mine(from) + " ✓", sure))
                     return@launch
                 }
@@ -538,7 +569,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 addHistory(sure, fixed, from)
                 lastSpoken[from.other] = fixed
                 canRedo = false
-                if (owner == "main") { input = sure; output = fixed; engine = "تصحيح تلقائي"; provisional = false }
+                if (owner == "main") { input = sure; if (from == Lang.AR) heardArabic(sure); output = fixed; engine = "تصحيح تلقائي"; provisional = false }
                 else { setSide(from, ConvSide(mine(from), sure)); setSide(from.other, ConvSide(if (from.other == Lang.FA) "اصلاح شد:" else "تصحيح:", fixed)) }
                 say("الترجمة الفورية كان بيها غلط، انقرى التصحيح")
                 speak((if (from.other == Lang.FA) "ببخشید، درستش اینه: " else "عفواً، التصحيح: ") + fixed, from.other)
@@ -725,7 +756,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         addHistory(r.ar, r.fa, Lang.AR)
         lastSpoken[Lang.FA] = r.fa
         setSide(Lang.AR, ConvSide(mine(Lang.AR), r.ar)); setSide(Lang.FA, ConvSide(theirs(Lang.FA), r.fa))
-        changeFrom(Lang.AR); input = r.ar; output = r.fa; engine = "رد سريع"; provisional = false; error = null
+        changeFrom(Lang.AR); heardArabic(null); input = r.ar; output = r.fa; engine = "رد سريع"; provisional = false; error = null
         speak(r.fa, Lang.FA)
     }
 
@@ -750,7 +781,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun phraseTap(p: Phrase) { show = ShowData(p.fa, Lang.FA, p.ar); speak(p.fa, Lang.FA) }
 
-    fun quick(q: String) { changeFrom(Lang.AR); input = q; submit() }
+    fun quick(q: String) { changeFrom(Lang.AR); heardArabic(null); input = q; submit() }
 
     // ---------- history ----------
     val history = mutableStateListOf<HistoryItem>().apply { addAll(store.loadHistory()) }
@@ -952,6 +983,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        Iraqi.mine = Iraqi.parse(store.myWords)
         GeminiLink.onChange = linkListener
         GeminiLink.start(app) { store.geminiKey }
         if (store.lastSeenVersion != version) showNews = true // marked seen when the window is closed

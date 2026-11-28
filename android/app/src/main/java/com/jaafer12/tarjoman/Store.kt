@@ -35,6 +35,8 @@ class Store(ctx: Context) {
     var names: List<String>
         get() = (p.getString("names", "") ?: "").split('\n', '،', ',').map { it.trim() }.filter { it.isNotEmpty() }
         set(v) = p.edit().putString("names", v.joinToString("\n")).apply()
+    /** The traveller's own words, one per line: "right" or "wrong = right" (see [Iraqi.parse]). */
+    var myWords: String get() = p.getString("myWords", "") ?: ""; set(v) = p.edit().putString("myWords", v).apply()
     /** The user's own Gemini API key. Kept only in this app's private storage (backup is off). */
     var geminiKey: String?
         get() = p.getString("geminiKey", null)?.let(::cleanKey)?.takeIf { it.isNotBlank() }

@@ -312,6 +312,16 @@ private fun AiVoiceSection(vm: AppViewModel) {
         placeholder = { Text("جعفر، فندق قصر طلایی، حرم الإمام الرضا") },
         minLines = 2, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
     )
+    Text("كلماتك", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+    Text(
+        "إذا Gemini كتب كلمة غلط وصححتها بخانة الترجمة، تنحفظ هنا لحالها ويسمعها صح المرة الجاية. تگدر تضيف كلمات تستخدمها هواية: كلمة بسطر، أو «الغلط = الصح».",
+        fontSize = 13.sp, color = c.onSurfaceVariant,
+    )
+    androidx.compose.material3.OutlinedTextField(
+        value = vm.myWords, onValueChange = vm::changeMyWords,
+        placeholder = { Text("گاعد\nجنت = جنطة") },
+        minLines = 2, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    )
     Row(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("الصوت:", fontSize = 14.sp)
         Pill("امرأة", !vm.maleVoice) { vm.changeMaleVoice(false) }

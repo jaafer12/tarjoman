@@ -23,14 +23,11 @@ object GeminiSmart {
     /** The model [GeminiLink] asks to count a word, to see whether Gemini answers. */
     val PROBE_MODEL get() = MODELS[0]
 
-    private const val IRAQI_HINTS =
-        "Iraqi words: شكد=how much, شلون=how, اكو/ماكو=there is/isn't, هسه=now, باچر=tomorrow, اريد=I want, " +
-            "وين=where, شنو=what, ليش=why, زين=good, عيوني/حجي/خالة=friendly address, انطيني=give me, جنط=suitcase, " +
-            "چا=so, كلش=very, مو=not, دا=(present marker), شكو ماكو=what's up."
+    private val IRAQI_HINTS get() = Iraqi.WORDS + Iraqi.mineText()
 
     private fun rules(from: Lang): String = when (from) {
         Lang.AR ->
-            "You are a live interpreter for an Iraqi traveller in Iran. The speaker uses Iraqi Arabic dialect. $IRAQI_HINTS\n" +
+            "You are a live interpreter for an Iraqi traveller in Iran. The speaker uses Iraqi Arabic dialect. $IRAQI_HINTS\n${Iraqi.EXAMPLES}\n" +
                 "Translate the MEANING, not word by word, into natural, polite, everyday spoken Persian exactly as people in Tehran say it, " +
                 "in Persian script with ی and ک. Keep names, numbers and prices. Keep it short like real speech."
         // Tested: forcing heavy dialect made the fast model invent words ("بخج", "للسدرة");
@@ -161,7 +158,8 @@ object GeminiSmart {
             "heard: exactly what was said, verbatim, in its own script (Persian with ی and ک; Iraqi Arabic with Iraqi spelling such as شكد، هسه، اكو). Do not correct or complete it.\n" +
             "translation: the meaning in the other language - Persian becomes clear, simple Arabic an Iraqi understands (common Iraqi words only where natural); " +
             "Arabic becomes natural everyday Tehran Persian. Keep names as names and numbers and prices exact with the currency.\n" +
-            "If the message is silent or only noise, heard and translation are empty.\nFor Persian messages: " + PERSIAN_IDIOMS + namesText(names)
+            "If the message is silent or only noise, heard and translation are empty.\nFor Arabic messages: " + IRAQI_HINTS +
+            "\nFor Persian messages: " + PERSIAN_IDIOMS + namesText(names)
         val schema = JSONObject().put("type", "OBJECT")
             .put(
                 "properties",
