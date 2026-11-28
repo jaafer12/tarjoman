@@ -177,6 +177,7 @@ class LiveInterpreter(
                 GeminiLink.failed(GeminiVoice.KeyException())
                 close("مفتاح Gemini غلط أو مو مفعّل")
             }
+            reason.contains("prepayment", true) || reason.contains("credits are depleted", true) -> close(NO_CREDIT)
             reason.contains("quota", true) || reason.contains("exhausted", true) || code == 429 -> close("خلصت الحصة المجانية هسه، جرّب بعد شوية")
             // the newest model may be missing on some keys: try the next one before giving up
             // Google refuses Iran's internet: no other model or retry helps, only a VPN

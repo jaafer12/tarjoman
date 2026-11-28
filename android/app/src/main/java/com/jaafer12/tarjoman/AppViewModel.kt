@@ -23,10 +23,13 @@ const val NO_GEMINI = "ما گدرت أوصل لـ Gemini. إذا أنت بإي�
 /** Google answered but refuses Gemini from this country (an Iranian internet address). */
 const val GEMINI_LOCATION = "Google ما يسمح بـ Gemini من إيران. شغّل VPN على دولة ثانية وحاول مرة ثانية"
 
+/** The key works but its prepaid balance is used up: waiting does not help. */
+const val NO_CREDIT = "رصيد مفتاح Gemini خلص. اشحنه من aistudio.google.com أو حط مفتاح ثاني بالإعدادات"
+
 /** What to tell the user when a Gemini request failed. */
 fun geminiErrorText(e: Throwable?): String = when (e) {
     is GeminiVoice.KeyException -> "مفتاح Gemini غلط أو مو مفعّل"
-    is GeminiVoice.QuotaException -> "خلصت الحصة المجانية هسه، جرّب بعد شوية"
+    is GeminiVoice.QuotaException -> if (e.credit) NO_CREDIT else "خلصت الحصة المجانية هسه، جرّب بعد شوية"
     is GeminiVoice.LocationException -> GEMINI_LOCATION
     else -> NO_GEMINI
 }
@@ -909,7 +912,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             for ((i, t) in todo.withIndex()) {
                 prefetch = i to todo.size
                 var f = speaker.aiFile(t, Lang.FA)
-                if (f == null && speaker.lastAiError is GeminiVoice.QuotaException) { delay(20_000); f = speaker.aiFile(t, Lang.FA) }
+                if (f == null && (speaker.lastAiError as? GeminiVoice.QuotaException)?.credit == false) { delay(20_000); f = speaker.aiFile(t, Lang.FA) }
                 failures = if (f == null) failures + 1 else 0
                 val e = speaker.lastAiError
                 // Without a VPN in Iran every phrase waited out its own timeout: stop and say why instead.

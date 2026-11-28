@@ -17,7 +17,8 @@ import java.net.URI
 object GeminiVoice {
     private val MODELS = listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts") // fast first, then the fuller model
 
-    class QuotaException : IOException("quota")
+    /** [credit]: the prepaid balance is used up (it does not come back by waiting, unlike the free per-minute limit). */
+    class QuotaException(val credit: Boolean = false) : IOException("quota")
     class KeyException : IOException("bad key")
     /** Google refuses Gemini from Iran's internet ("User location is not supported"): only a VPN helps. */
     class LocationException : IOException("location")
@@ -32,6 +33,7 @@ object GeminiVoice {
         return when {
             body.contains("location is not supported", true) -> LocationException()
             code == 401 || code == 403 || body.contains("API_KEY_INVALID") || body.contains("API key not valid", true) || body.contains("API key expired", true) -> KeyException()
+            code == 402 || body.contains("prepayment credits", true) -> QuotaException(credit = true)
             code == 429 || body.contains("RESOURCE_EXHAUSTED") -> QuotaException()
             else -> IOException("HTTP $code")
         }

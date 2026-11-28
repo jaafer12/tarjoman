@@ -18,7 +18,13 @@ data class Turn(val from: Lang, val text: String, val translation: String)
  * Tested: Iraqi sentences translate in ~0.7 s; a 4 s recording is heard and translated in ~2 s.
  */
 object GeminiSmart {
-    private val MODELS = listOf("gemini-flash-lite-latest", "gemini-flash-latest")
+    /*
+     * Text translation, from a test of 40 travel sentences (20 Iraqi, 20 colloquial Persian) graded by a
+     * stronger model: flash-lite-latest got 6 of 40 wrong (جواز → گواه "witness", 11 → 10 o'clock,
+     * صرافی → ATMs, a garbled Iraqi phrase); 3.1-flash-lite got 1 wrong in ~1.2 s. The thinking models
+     * (flash-latest, 3.8-flash) were right but took ~5 s and were cut off when the output limit was low.
+     */
+    private val MODELS = listOf("gemini-3.1-flash-lite", "gemini-flash-latest")
 
     /** The model [GeminiLink] asks to count a word, to see whether Gemini answers. */
     val PROBE_MODEL get() = MODELS[0]
@@ -48,7 +54,7 @@ object GeminiSmart {
     const val PERSIAN_IDIOMS =
         "Iranians speak colloquially and use many idioms and polite formulas (taarof). Never translate these word by word: say what an Iraqi would say in the same situation. " +
             "If you are not sure of an idiom, give its plain meaning; never invent an Arabic idiom and never leave Persian words in the Arabic.\n" +
-            "- Taarof: قابل نداره (when you ask the price or try to pay) is a polite offer, not \"free\": ما يستاهل / خليها علينا, and the price is still expected. " +
+            "- Taarof: قابل نداره (when you ask the price or try to pay) is a polite offer, not \"free\" and not a remark about the price: say ما يستاهل / خليها علينا, and the price is still expected. " +
             "خسته نباشید = الله يعطيك العافية. دستت درد نکنه = تسلم إيدك. قربونت برم / فدات شم = فدوة إلك. نوکرتم / چاکرم / مخلصیم = تدلل / حاضرين. " +
             "بفرمایید = تفضل. چشم = على عيني. شرمنده‌ام = عذراً / سامحني. ببخشید = عفواً / إسمحلي. زحمت کشیدی = تعبناك. خواهش می‌کنم = العفو. سلامت باشی = الله يسلمك.\n" +
             "- Everyday idioms: دمت گرم = عاشت إيدك / الله يخليك. حال کردم = انبسطت. سرم شلوغه = مشغول هواية. حالش گرفته شد = تضايق. کم آوردم = ما بقى عندي حيل. " +
@@ -72,7 +78,8 @@ object GeminiSmart {
         val body = JSONObject()
             .put("systemInstruction", parts(JSONObject().put("text", rules(from) + NAME_RULE + namesText(names) + contextText(context) + "\nReply with ONE translation only: no alternatives, no brackets, no quotes, no notes, no transliteration.")))
             .put("contents", JSONArray().put(parts(JSONObject().put("text", text)).put("role", "user")))
-            .put("generationConfig", JSONObject().put("temperature", 0.3).put("maxOutputTokens", 400))
+            // The limit counts the fallback model's thinking too: at 400 its translations were cut off mid-sentence.
+            .put("generationConfig", JSONObject().put("temperature", 0.3).put("maxOutputTokens", 4000))
         val out = call(body, key).trim().trim('"', '«', '»')
         if (out.isBlank()) throw IOException("empty")
         return out

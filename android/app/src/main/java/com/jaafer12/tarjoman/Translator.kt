@@ -37,9 +37,9 @@ class Translator(private val ctx: Context, private val store: Store) {
         // Gemini: understands Iraqi dialect and translates the meaning, not word by word
         val key = store.geminiKey
         if (smart && key != null) {
-            // "g2|": translations saved before the idiom rules (2.5.0) were often literal, so they are not reused
-            store.memo(from, "g2|$t")?.let { if (context.isEmpty()) return Result(it, "Gemini ذكي") }
-            attempt { GeminiSmart.translate(t, from, key, context, store.names) }?.let { store.putMemo(from, "g2|$t", it); return Result(it, "Gemini ذكي") }
+            // "g3|": translations saved before 2.7.3 came from a model that got more of them wrong, so they are not reused
+            store.memo(from, "g3|$t")?.let { if (context.isEmpty()) return Result(it, "Gemini ذكي") }
+            attempt { GeminiSmart.translate(t, from, key, context, store.names) }?.let { store.putMemo(from, "g3|$t", it); return Result(it, "Gemini ذكي") }
         }
         store.memo(from, t)?.let { return Result(it, "محفوظة") }
         val online = ctx.isOnline()
