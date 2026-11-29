@@ -24,6 +24,9 @@ const val NO_GEMINI = "ما گدرت أوصل لـ Gemini. إذا أنت بإي�
 const val GEMINI_LOCATION = "Google ما يسمح بـ Gemini من إيران. شغّل VPN على دولة ثانية وحاول مرة ثانية"
 
 /** The key works but its prepaid balance is used up: waiting does not help. */
+/** Shown in place of a live turn's words until the recording is heard again. */
+const val UNHEARD = "…"
+
 const val NO_CREDIT = "رصيد مفتاح Gemini خلص. اشحنه من aistudio.google.com أو حط مفتاح ثاني بالإعدادات"
 
 /** What to tell the user when a Gemini request failed. */
@@ -516,6 +519,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // Someone is already speaking again: a late correction of the old sentence would only confuse.
         if (verifyJob?.isActive == true) { verifyJob?.cancel(); verifying = false }
         val from = LiveInterpreter.spokenLang(heard, said)
+        val heard = if (LiveInterpreter.misheard(heard)) UNHEARD else heard // English letters for Arabic speech: hide them
         if (owner == "main") {
             input = heard; output = said; engine = "مباشر"; provisional = true; error = null
         } else {
@@ -525,7 +529,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun liveTurn(owner: String, heard: String, said: String, from: Lang, wav: ByteArray?) {
-        val h = heard.ifBlank { "…" }
+        // When the live hearing wrote nothing or English letters, "…" stands in until the recording is heard again.
+        val h = if (heard.isBlank() || LiveInterpreter.misheard(heard)) UNHEARD else heard
         if (wav != null) { lastLive = from to wav; canRedo = true; runCatching { lastRecording.writeBytes(wav); hasRecording = true } }
         // Rarely the live voice answers in English: redo that turn with the accurate hearing instead.
         val latin = said.count { it in 'A'..'Z' || it in 'a'..'z' }
@@ -533,10 +538,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (wav != null) { say("الترجمة الفورية طلعت غلط، يعيدها بدقة…"); redoAccurate(conv = owner != "main") }
             return
         }
-        remember(from, h, said)
+        if (h != UNHEARD) remember(from, h, said)
         if (owner == "main") {
             changeFrom(from)
-            heardArabic(if (from == Lang.AR) heard else null)
+            heardArabic(if (from == Lang.AR && h != UNHEARD) h else null)
             input = h; output = said; engine = "Gemini مباشر"; provisional = false; error = null
             addHistory(h, said, from)
             lastSpoken[from.other] = said
@@ -544,7 +549,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             convFinal(from, h, said, spoken = true)
         }
         if (from == Lang.FA) loadReplies()
-        if (wav != null) verifyLive(owner, from, wav, said)
+        if (wav != null) verifyLive(owner, from, wav, said, h)
     }
 
     // ---------- automatic check of live translations ----------
@@ -553,23 +558,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var verifying by mutableStateOf(false); private set
     private var verifyJob: Job? = null
 
-    private fun verifyLive(owner: String, from: Lang, wav: ByteArray, live: String) {
+    /**
+     * [heard] is what the live hearing wrote ([UNHEARD] when it wrote nothing usable). With the check turned off,
+     * a turn without usable words is still heard again with the fast model (one cheap request), only to show them.
+     */
+    private fun verifyLive(owner: String, from: Lang, wav: ByteArray, live: String, heard: String) {
         val key = store.geminiKey ?: return
-        if (!store.liveCheck || !GeminiLink.usable) return
+        val check = store.liveCheck
+        if (!GeminiLink.usable || (!check && heard != UNHEARD)) return
         verifyJob?.cancel()
         verifyJob = viewModelScope.launch {
-            verifying = true
+            verifying = check
             try {
-                val sure = runCatching { withTimeout(30_000) { GeminiSmart.transcribe(wav, from, key, GeminiSmart.HEAR_ACCURATE) } }.getOrNull()
-                if (sure.isNullOrBlank()) return@launch
-                val fixed = try { GeminiSmart.check(sure, live, from, key, store.names) } catch (e: CancellationException) { throw e } catch (_: Exception) { return@launch }
-                if (fixed == null) { // right: say so quietly
-                    if (owner == "main" && output == live) { input = sure; if (from == Lang.AR) heardArabic(sure); engine = "Gemini مباشر ✓ متأكد" }
-                    else if (owner != "main") setSide(from, ConvSide(mine(from) + " ✓", sure))
+                val model = if (check) GeminiSmart.HEAR_ACCURATE else GeminiSmart.HEAR_FAST
+                val sure = runCatching { withTimeout(30_000) { GeminiSmart.transcribe(wav, from, key, model) } }.getOrNull()
+                // The re-hearing can write English letters too (fast model on "الدوش ما بيه ماي حار"): then keep "…".
+                if (sure.isNullOrBlank() || LiveInterpreter.misheard(sure)) return@launch
+                val fixed = if (!check) null
+                    else try { GeminiSmart.check(sure, live, from, key, store.names) } catch (e: CancellationException) { throw e } catch (_: Exception) { return@launch }
+                if (fixed == null) { // right: show the exact words, and say so quietly
+                    if (heard == UNHEARD) remember(from, sure, live)
+                    replaceHistory(heard, live, sure, live, from)
+                    val mark = if (check) " ✓" else ""
+                    if (owner == "main" && output == live) { input = sure; if (from == Lang.AR) heardArabic(sure); if (check) engine = "Gemini مباشر ✓ متأكد" }
+                    else if (owner != "main") setSide(from, ConvSide(mine(from) + mark, sure))
                     return@launch
                 }
                 remember(from, sure, fixed)
-                addHistory(sure, fixed, from)
+                replaceHistory(heard, live, sure, fixed, from)
                 lastSpoken[from.other] = fixed
                 canRedo = false
                 if (owner == "main") { input = sure; if (from == Lang.AR) heardArabic(sure); output = fixed; engine = "تصحيح تلقائي"; provisional = false }
@@ -790,12 +806,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val history = mutableStateListOf<HistoryItem>().apply { addAll(store.loadHistory()) }
 
     private fun addHistory(src: String, out: String, from: Lang) {
-        if (src.isBlank() || out.isBlank()) return
+        if (src.isBlank() || src == UNHEARD || out.isBlank()) return
         val i = history.indexOfFirst { it.src == src && it.from == from }
         val fav = if (i >= 0) history[i].fav else false
         if (i >= 0) history.removeAt(i)
         history.add(0, HistoryItem(src, out, from, System.currentTimeMillis(), fav))
         store.saveHistory(history)
+    }
+
+    /** The live turn was heard again: its history entry gets the exact words (and the corrected translation). */
+    private fun replaceHistory(oldSrc: String, oldOut: String, src: String, out: String, from: Lang) {
+        val i = history.indexOfFirst { it.src == oldSrc && it.out == oldOut && it.from == from }
+        if (i >= 0) history.removeAt(i)
+        addHistory(src, out, from) // saves
     }
 
     fun isFav(src: String, out: String) = history.any { it.src == src && it.out == out && it.fav }

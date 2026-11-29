@@ -491,8 +491,8 @@ class LiveInterpreter(
                 """.trimIndent(),
             )
             append('\n').append(Iraqi.WORDS).append(Iraqi.mineText())
-            // Tested on 10 noisy Iraqi clips: with the example sentences 10 were translated right, without 8
-            // ("خوما الكيا تطلع هسه" came out as "the owner of the property" instead of "the minibus").
+            // Tested on 40 noisy Iraqi clips: with the example sentences 36 were translated right, without 34; each
+            // way made its own mistakes (without: الكيا → "the property owner"; with: التوت رجلي → "broke"), so about even.
             append('\n').append(Iraqi.EXAMPLES)
             append("\nWhen translating Persian into Arabic: ").append(GeminiSmart.PERSIAN_IDIOMS)
             if (names.isNotEmpty()) append("\nNames the traveller uses (people, hotel, places): ").append(names.joinToString("، ")).append('.')
@@ -506,6 +506,15 @@ class LiveInterpreter(
         fun spokenLang(heard: String, said: String): Lang {
             fun score(s: String) = faMarks.findAll(s).count() - arMarks.findAll(s).count()
             return if (score(heard) - score(said) > 0) Lang.FA else Lang.AR
+        }
+
+        /**
+         * The live hearing sometimes writes Arabic or Persian speech in English or German letters
+         * ("الدوش ما بيه ماي حار" → "Dash may be my heart"), though the translation itself is usually right.
+         */
+        fun misheard(heard: String): Boolean {
+            val latin = heard.count { it in 'A'..'Z' || it in 'a'..'z' }
+            return latin > 0 && latin >= heard.count { it in '؀'..'ۿ' }
         }
 
         /** The Live voice sometimes writes Arabic with Persian letters (سید رضایی): fix the text for reading. */
