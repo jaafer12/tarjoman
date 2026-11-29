@@ -312,6 +312,19 @@ private fun AiVoiceSection(vm: AppViewModel) {
         placeholder = { Text("جعفر، فندق قصر طلایی، حرم الإمام الرضا") },
         minLines = 2, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
     )
+    // Iraqi first names that start like the one being typed: one tap writes it spelled right.
+    val suggestions = remember(names) { com.jaafer12.tarjoman.NameSuggest.suggest(names) }
+    if (suggestions.isNotEmpty()) {
+        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+        ) {
+            suggestions.forEach { s ->
+                Pill(s) { names = com.jaafer12.tarjoman.NameSuggest.accept(names, s); vm.changeNames(names) }
+            }
+        }
+    }
     Text("كلماتك", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
     Text(
         "إذا Gemini كتب كلمة غلط وصححتها بخانة الترجمة، تنحفظ هنا لحالها ويسمعها صح المرة الجاية. تگدر تضيف كلمات تستخدمها هواية: كلمة بسطر، أو «الغلط = الصح».",

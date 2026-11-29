@@ -98,7 +98,7 @@ object GeminiSmart {
      * Writes down exactly what was said: verbatim, Iraqi spelling kept, nothing corrected or completed.
      * No conversation context here on purpose: context made the model "hear" earlier sentences.
      */
-    suspend fun transcribe(wav: ByteArray, from: Lang, key: String, model: String): String {
+    suspend fun transcribe(wav: ByteArray, from: Lang, key: String, model: String, names: List<String> = emptyList()): String {
         val prompt = when (from) {
             Lang.AR ->
                 "Transcribe this audio VERBATIM. The speaker is Iraqi and speaks Iraqi Arabic dialect, not Modern Standard Arabic.\n" +
@@ -108,7 +108,7 @@ object GeminiSmart {
                 "Transcribe this audio VERBATIM. The speaker is Iranian and speaks everyday Persian (Tehran).\n" +
                     "Write exactly the words spoken, in Persian script with ی and ک, keeping spoken forms (میخوام، چنده، میشه). " +
                     "Do not correct, paraphrase, translate or complete the sentence. If a word is unclear, write it as it sounds."
-        } + "\nIf the audio is silent or only noise, return an empty string."
+        } + hearNames(names) + "\nIf the audio is silent or only noise, return an empty string."
         val schema = JSONObject().put("type", "OBJECT")
             .put("properties", JSONObject().put("heard", JSONObject().put("type", "STRING")))
             .put("required", JSONArray().put("heard"))
@@ -127,6 +127,10 @@ object GeminiSmart {
             .put("generationConfig", JSONObject().put("temperature", 0).put("responseMimeType", "application/json").put("responseSchema", schema))
         return JSONObject(post(model, body, key, timeoutMs = 30000)).optString("heard").trim()
     }
+
+    /** Without this, "عصام وسجاد ينتظرونا" was written "اي صايم وسجاد"; with the names, right (tested). */
+    private fun hearNames(names: List<String>) =
+        if (names.isEmpty()) "" else "\nNames the traveller uses (people, hotel, places); when one is spoken, write it this way: " + names.joinToString("، ") + "."
 
     /**
      * Checks a live translation against what the accurate model heard. Returns null when it is right,

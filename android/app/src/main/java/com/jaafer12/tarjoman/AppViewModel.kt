@@ -270,8 +270,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 coroutineScope {
                     // Left out for a few minutes after it failed twice in a row (see AccurateGate).
                     val accurate = if (!AccurateHearing.usable()) null
-                        else async { runCatching { withTimeout(35_000) { GeminiSmart.transcribe(wav, lang, key, GeminiSmart.HEAR_ACCURATE) } } }
-                    val fast = async { runCatching { GeminiSmart.transcribe(wav, lang, key, GeminiSmart.HEAR_FAST) } }
+                        else async { runCatching { withTimeout(35_000) { GeminiSmart.transcribe(wav, lang, key, GeminiSmart.HEAR_ACCURATE, store.names) } } }
+                    val fast = async { runCatching { GeminiSmart.transcribe(wav, lang, key, GeminiSmart.HEAR_FAST, store.names) } }
                     val quick = fast.await().getOrNull()
                     val quickAt = SystemClock.elapsedRealtime()
                     if (!quick.isNullOrBlank() && accurate?.isActive == true) {
@@ -566,57 +566,77 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- automatic check of live translations ----------
-    // The live voice is fast but hears less exactly. In the background the accurate model re-hears the same
-    // recording (~10 s) and compares the meaning, names and numbers; if wrong, the correction is shown and spoken.
+    // The live voice is fast but hears less exactly. After each turn:
+    // 1. the fast model writes the words again (~2 s): on 30 noisy Iraqi clips it got 75% of words right, live 66%,
+    //    and it writes Iraqi spelling and names the traveller saved; this only fixes the words shown and kept.
+    // 2. with the check on, the accurate model re-hears the same recording (~10 s) and compares the meaning, names
+    //    and numbers; if the translation was wrong, the correction is shown and spoken.
     var verifying by mutableStateOf(false); private set
     private var verifyJob: Job? = null
 
-    /**
-     * [heard] is what the live hearing wrote ([UNHEARD] when it wrote nothing usable). With the check turned off,
-     * a turn without usable words is still heard again with the fast model (one cheap request), only to show them.
-     */
+    /** [heard] is what the live hearing wrote ([UNHEARD] when it wrote nothing usable). */
     private fun verifyLive(owner: String, from: Lang, wav: ByteArray, live: String, heard: String) {
         val key = store.geminiKey ?: return
+        if (!GeminiLink.usable) return
         // While the accurate model is paused (it kept failing), there is no check: it would only time out.
         val check = store.liveCheck && AccurateHearing.usable()
-        if (!GeminiLink.usable || (!check && heard != UNHEARD)) return
+        val names = store.names
         verifyJob?.cancel()
         verifyJob = viewModelScope.launch {
             verifying = check
             try {
-                val model = if (check) GeminiSmart.HEAR_ACCURATE else GeminiSmart.HEAR_FAST
-                val got = runCatching { withTimeout(30_000) { GeminiSmart.transcribe(wav, from, key, model) } }
-                if (check) {
+                coroutineScope {
+                    val accurate = if (!check) null
+                        else async { runCatching { withTimeout(30_000) { GeminiSmart.transcribe(wav, from, key, GeminiSmart.HEAR_ACCURATE, names) } } }
+                    var shown = heard
+                    // The re-hearing can write English letters too (fast model on "الدوش ما بيه ماي حار"): then keep what is shown.
+                    fun usable(t: String?) = !t.isNullOrBlank() && !LiveInterpreter.misheard(t)
+
+                    val quick = runCatching { withTimeout(15_000) { GeminiSmart.transcribe(wav, from, key, GeminiSmart.HEAR_FAST, names) } }.getOrNull()
+                    if (usable(quick) && accurate?.isCompleted != true) {
+                        if (shown == UNHEARD) remember(from, quick!!, live)
+                        showLiveWords(owner, from, live, shown, quick!!, sure = false)
+                        shown = quick
+                    }
+                    if (accurate == null) return@coroutineScope
+                    val got = accurate.await()
                     val e = got.exceptionOrNull()
                     // Cancelled because someone spoke again is not the model's fault; its own timeout is.
                     if (e == null) AccurateHearing.worked()
                     else if (e !is CancellationException || e is kotlinx.coroutines.TimeoutCancellationException) AccurateHearing.failed()
+                    val sure = got.getOrNull()
+                    if (!usable(sure)) return@coroutineScope
+                    val fixed = try { GeminiSmart.check(sure!!, live, from, key, names) } catch (e: CancellationException) { throw e } catch (_: Exception) { return@coroutineScope }
+                    if (fixed == null) { // right: show the exact words, and say so quietly
+                        if (shown == UNHEARD) remember(from, sure!!, live)
+                        showLiveWords(owner, from, live, shown, sure!!, sure = true)
+                        return@coroutineScope
+                    }
+                    remember(from, sure!!, fixed)
+                    replaceHistory(shown, live, sure, fixed, from)
+                    lastSpoken[from.other] = fixed
+                    canRedo = false
+                    if (owner == "main") { input = sure; if (from == Lang.AR) heardArabic(sure); output = fixed; engine = "تصحيح تلقائي"; provisional = false }
+                    else { setSide(from, ConvSide(mine(from), sure)); setSide(from.other, ConvSide(if (from.other == Lang.FA) "اصلاح شد:" else "تصحيح:", fixed)) }
+                    say("الترجمة الفورية كان بيها غلط، انقرى التصحيح")
+                    speak((if (from.other == Lang.FA) "ببخشید، درستش اینه: " else "عفواً، التصحيح: ") + fixed, from.other)
+                    if (from == Lang.FA) loadReplies()
                 }
-                val sure = got.getOrNull()
-                // The re-hearing can write English letters too (fast model on "الدوش ما بيه ماي حار"): then keep "…".
-                if (sure.isNullOrBlank() || LiveInterpreter.misheard(sure)) return@launch
-                val fixed = if (!check) null
-                    else try { GeminiSmart.check(sure, live, from, key, store.names) } catch (e: CancellationException) { throw e } catch (_: Exception) { return@launch }
-                if (fixed == null) { // right: show the exact words, and say so quietly
-                    if (heard == UNHEARD) remember(from, sure, live)
-                    replaceHistory(heard, live, sure, live, from)
-                    val mark = if (check) " ✓" else ""
-                    if (owner == "main" && output == live) { input = sure; if (from == Lang.AR) heardArabic(sure); if (check) engine = "Gemini مباشر ✓ متأكد" }
-                    else if (owner != "main") setSide(from, ConvSide(mine(from) + mark, sure))
-                    return@launch
-                }
-                remember(from, sure, fixed)
-                replaceHistory(heard, live, sure, fixed, from)
-                lastSpoken[from.other] = fixed
-                canRedo = false
-                if (owner == "main") { input = sure; if (from == Lang.AR) heardArabic(sure); output = fixed; engine = "تصحيح تلقائي"; provisional = false }
-                else { setSide(from, ConvSide(mine(from), sure)); setSide(from.other, ConvSide(if (from.other == Lang.FA) "اصلاح شد:" else "تصحيح:", fixed)) }
-                say("الترجمة الفورية كان بيها غلط، انقرى التصحيح")
-                speak((if (from.other == Lang.FA) "ببخشید، درستش اینه: " else "عفواً، التصحيح: ") + fixed, from.other)
-                if (from == Lang.FA) loadReplies()
             } finally {
                 verifying = false
             }
+        }
+    }
+
+    /** A live turn's words heard again ([sure]: by the accurate model, and the translation checked right). */
+    private fun showLiveWords(owner: String, from: Lang, live: String, old: String, words: String, sure: Boolean) {
+        replaceHistory(old, live, words, live, from)
+        if (owner == "main") {
+            if (output != live) return // a newer sentence is on screen
+            input = words; if (from == Lang.AR) heardArabic(words)
+            if (sure) engine = "Gemini مباشر ✓ متأكد"
+        } else {
+            setSide(from, ConvSide(mine(from) + if (sure) " ✓" else "", words))
         }
     }
 
