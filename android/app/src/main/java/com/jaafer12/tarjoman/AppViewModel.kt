@@ -7,11 +7,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -266,18 +268,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             hearingStage = if (lang == Lang.AR) "يكتب كلامك…" else "در حال نوشتن…"
             try {
                 coroutineScope {
-                    val accurate = async { runCatching { withTimeout(35_000) { GeminiSmart.transcribe(wav, lang, key, GeminiSmart.HEAR_ACCURATE) } } }
+                    // Left out for a few minutes after it failed twice in a row (see AccurateGate).
+                    val accurate = if (!AccurateHearing.usable()) null
+                        else async { runCatching { withTimeout(35_000) { GeminiSmart.transcribe(wav, lang, key, GeminiSmart.HEAR_ACCURATE) } } }
                     val fast = async { runCatching { GeminiSmart.transcribe(wav, lang, key, GeminiSmart.HEAR_FAST) } }
                     val quick = fast.await().getOrNull()
-                    if (!quick.isNullOrBlank() && accurate.isActive) {
+                    val quickAt = SystemClock.elapsedRealtime()
+                    if (!quick.isNullOrBlank() && accurate?.isActive == true) {
                         hearingStage = if (lang == Lang.AR) "يتأكد من كلامك…" else "در حال بررسی…"
                         val draft = runCatching { translator.translate(quick, lang, smart = true, context = turns.toList()).text }.getOrDefault("")
                         if (accurate.isActive) onDraft(quick, draft)
                     }
-                    val sure = accurate.await()
-                    val heard = sure.getOrNull()?.takeIf { it.isNotBlank() } ?: quick
+                    val sure: Result<String>? = when {
+                        accurate == null -> null
+                        // Nothing else to go on: give the accurate model its whole time.
+                        quick.isNullOrBlank() -> accurate.await()
+                        // The fast words are ready: wait a little for the sure ones, not the whole 35 s.
+                        else -> withTimeoutOrNull(maxOf(0L, AccurateGate.WAIT_AFTER_FAST_MS - (SystemClock.elapsedRealtime() - quickAt))) { accurate.await() }
+                            ?: run { accurate.cancel(); Result.failure(java.io.IOException("accurate hearing too slow")) }
+                    }
+                    if (sure != null) { if (sure.isSuccess) AccurateHearing.worked() else AccurateHearing.failed() }
+                    val heard = sure?.getOrNull()?.takeIf { it.isNotBlank() } ?: quick
                     if (heard.isNullOrBlank()) {
-                        val e = sure.exceptionOrNull() ?: fast.await().exceptionOrNull()
+                        val e = sure?.exceptionOrNull() ?: fast.await().exceptionOrNull()
                         say(if (e == null) "الصوت ما وضح، قرّب الهاتف من فمك واحچي مرة ثانية" else geminiErrorText(e))
                         return@coroutineScope
                     }
@@ -564,14 +577,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun verifyLive(owner: String, from: Lang, wav: ByteArray, live: String, heard: String) {
         val key = store.geminiKey ?: return
-        val check = store.liveCheck
+        // While the accurate model is paused (it kept failing), there is no check: it would only time out.
+        val check = store.liveCheck && AccurateHearing.usable()
         if (!GeminiLink.usable || (!check && heard != UNHEARD)) return
         verifyJob?.cancel()
         verifyJob = viewModelScope.launch {
             verifying = check
             try {
                 val model = if (check) GeminiSmart.HEAR_ACCURATE else GeminiSmart.HEAR_FAST
-                val sure = runCatching { withTimeout(30_000) { GeminiSmart.transcribe(wav, from, key, model) } }.getOrNull()
+                val got = runCatching { withTimeout(30_000) { GeminiSmart.transcribe(wav, from, key, model) } }
+                if (check) {
+                    val e = got.exceptionOrNull()
+                    // Cancelled because someone spoke again is not the model's fault; its own timeout is.
+                    if (e == null) AccurateHearing.worked()
+                    else if (e !is CancellationException || e is kotlinx.coroutines.TimeoutCancellationException) AccurateHearing.failed()
+                }
+                val sure = got.getOrNull()
                 // The re-hearing can write English letters too (fast model on "الدوش ما بيه ماي حار"): then keep "…".
                 if (sure.isNullOrBlank() || LiveInterpreter.misheard(sure)) return@launch
                 val fixed = if (!check) null
@@ -668,15 +689,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }.getOrNull()
             note = Note(incoming = true, stage = "يسمع الرسالة…", original = original)
             coroutineScope {
-                val accurate = async { runCatching { withTimeout(60_000) { GeminiSmart.hearNote(bytes, mime, key, GeminiSmart.HEAR_ACCURATE, store.names) } } }
+                val accurate = if (!AccurateHearing.usable()) null
+                    else async { runCatching { withTimeout(60_000) { GeminiSmart.hearNote(bytes, mime, key, GeminiSmart.HEAR_ACCURATE, store.names) } } }
                 val fast = runCatching { GeminiSmart.hearNote(bytes, mime, key, GeminiSmart.HEAR_FAST, store.names) }.getOrNull()
-                if (fast != null && fast.heard.isNotBlank() && accurate.isActive) {
+                if (fast != null && fast.heard.isNotBlank() && accurate?.isActive == true) {
                     note = note?.copy(stage = "يتأكد…", lang = fast.lang, heard = fast.heard, translation = fast.translation, draft = true)
                 }
-                val sure = accurate.await()
-                val r = sure.getOrNull()?.takeIf { it.heard.isNotBlank() } ?: fast
+                // A voice message is read, not spoken face to face: it keeps waiting the whole time for the sure words.
+                val sure = accurate?.await()
+                if (sure != null) { if (sure.isSuccess) AccurateHearing.worked() else AccurateHearing.failed() }
+                val r = sure?.getOrNull()?.takeIf { it.heard.isNotBlank() } ?: fast
                 if (r == null || r.heard.isBlank()) {
-                    note = note?.copy(stage = "", draft = false, error = if (r != null) "ما بيها كلام واضح" else noteError(sure.exceptionOrNull())); return@coroutineScope
+                    note = note?.copy(stage = "", draft = false, error = if (r != null) "ما بيها كلام واضح" else noteError(sure?.exceptionOrNull())); return@coroutineScope
                 }
                 note = note?.copy(stage = "", lang = r.lang, heard = r.heard, translation = r.translation, draft = false)
                 remember(r.lang, r.heard, r.translation)
