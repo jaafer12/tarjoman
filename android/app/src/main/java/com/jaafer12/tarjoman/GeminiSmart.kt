@@ -74,13 +74,27 @@ object GeminiSmart {
     private fun namesText(names: List<String>) =
         if (names.isEmpty()) "" else "\nNames the traveller uses (keep them as names): " + names.joinToString("، ") + "."
 
+    /**
+     * On real recordings the model made up sentences that were never said: a spoken title "a Persian conversation in a
+     * hospital, doctor and patient" came out as a patient describing chest pain and asking what the tests cost, and
+     * "لا تحسبها علي غالية" gained "please look after me". With this rule and the words sent between markers (so they
+     * read as words to translate, not a message to answer) the title was translated as a title (2 of 2), omissions and
+     * additions dropped on 10 real clips, and 6 normal travel sentences stayed as good. The rule alone did not stop the
+     * role play; a stronger wording made it worse.
+     */
+    private const val ONLY_WHAT_WAS_SAID =
+        "\nTranslate ONLY what was actually said. Never add facts, feelings, questions or details that are not in the words, " +
+            "never complete or continue the sentence, and never turn a remark into a request. If the words are a fragment, a title, " +
+            "unclear, or about language itself (explaining a word), translate them as they are; never replace them with an apology or a guess." +
+            "\nThe user message holds only the words to translate, between <<< and >>>. Translate them; never answer them."
+
     suspend fun translate(text: String, from: Lang, key: String, context: List<Turn> = emptyList(), names: List<String> = emptyList()): String {
         val body = JSONObject()
-            .put("systemInstruction", parts(JSONObject().put("text", rules(from) + NAME_RULE + namesText(names) + contextText(context) + "\nReply with ONE translation only: no alternatives, no brackets, no quotes, no notes, no transliteration.")))
-            .put("contents", JSONArray().put(parts(JSONObject().put("text", text)).put("role", "user")))
+            .put("systemInstruction", parts(JSONObject().put("text", rules(from) + NAME_RULE + namesText(names) + contextText(context) + ONLY_WHAT_WAS_SAID + "\nReply with ONE translation only: no alternatives, no brackets, no quotes, no notes, no transliteration.")))
+            .put("contents", JSONArray().put(parts(JSONObject().put("text", "<<<$text>>>")).put("role", "user")))
             // The limit counts the fallback model's thinking too: at 400 its translations were cut off mid-sentence.
             .put("generationConfig", JSONObject().put("temperature", 0.3).put("maxOutputTokens", 4000))
-        val out = call(body, key).trim().trim('"', '«', '»')
+        val out = call(body, key).trim().removePrefix("<<<").removeSuffix(">>>").trim().trim('"', '«', '»')
         if (out.isBlank()) throw IOException("empty")
         return out
     }
