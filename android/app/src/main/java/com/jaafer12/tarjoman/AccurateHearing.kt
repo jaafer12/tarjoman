@@ -24,8 +24,8 @@ class AccurateGate(private val now: () -> Long) {
         const val PAUSE_MS = 5 * 60_000L
 
         /**
-         * Once the fast words are in (~2 s), wait at most this long for the accurate ones. They usually take 8-15 s
-         * in all, so a shorter wait would throw away most of them on a normal day.
+         * Once the fast words are in (~2 s), wait at most this long for the accurate ones. 3.5-flash usually answers
+         * in ~3 s; the margin keeps a slow answer instead of throwing it away.
          */
         const val WAIT_AFTER_FAST_MS = 12_000L
     }

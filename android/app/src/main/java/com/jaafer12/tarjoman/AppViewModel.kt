@@ -920,10 +920,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         liveFailedAt = null // a new key deserves a fresh try
         hintedFor = null
         GeminiLink.keyChanged()
+        checkKeyTier()
         if (hasKey) testVoice()
     }
 
-    fun removeKey() { store.geminiKey = null; hasKey = false; GeminiLink.keyChanged(); say("انحذف المفتاح") }
+    fun removeKey() { store.geminiKey = null; hasKey = false; GeminiLink.keyChanged(); checkKeyTier(); say("انحذف المفتاح") }
+
+    /** Paid or free key, which picks the accurate hearing model (see [KeyTier]). */
+    var keyTier by mutableStateOf(KeyTier.Tier.UNKNOWN); private set
+    private fun checkKeyTier() {
+        viewModelScope.launch { KeyTier.refresh(store.geminiKey, store); keyTier = KeyTier.tier }
+    }
 
     // ---------- Gemini connection indicator ----------
     /** The user tapped the indicator: check now and say what it means (the change itself is not announced twice). */
@@ -1059,6 +1066,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (store.lastSeenVersion != version) showNews = true // marked seen when the window is closed
         refreshOffline()
         countCached()
+        checkKeyTier()
         viewModelScope.launch { delay(1500); checkUpdate(false) }
     }
 

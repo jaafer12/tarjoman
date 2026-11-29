@@ -295,6 +295,14 @@ private fun AiVoiceSection(vm: AppViewModel) {
         if (vm.voiceTesting) "يجرّب الصوت…" else "المفتاح محفوظ ✓ الترجمة الفارسية تنقرى بصوت طبيعي، وكل جملة تنحفظ وتنعاد بدون نت.",
         fontSize = 13.sp, color = c.onSurfaceVariant,
     )
+    Text(
+        when (vm.keyTier) {
+            com.jaafer12.tarjoman.KeyTier.Tier.PAID -> "مفتاح مدفوع: يستخدم أدق نموذج للسماع"
+            com.jaafer12.tarjoman.KeyTier.Tier.FREE -> "مفتاح مجاني: يستخدم أحسن نموذج يشتغل بالمجاني"
+            com.jaafer12.tarjoman.KeyTier.Tier.UNKNOWN -> "نوع المفتاح بعده ما انعرف: يستخدم نموذج المجاني لحد ما يتأكد"
+        },
+        fontSize = 13.sp, color = c.onSurfaceVariant,
+    )
     SwitchRow("ترجمة صوتية فورية", "مثل المترجم البشري: الصوت المترجم يطلع بعد ثانية من ما تسكت. إذا طفّيته، يرجع للالتقاط الدقيق البطيء", vm.liveVoice, vm::changeLiveVoice)
     SwitchRow("تأكيد تلقائي للترجمة الفورية", "بعد كل جملة، الموديل الدقيق يعيد يسمعها. إذا لگى غلط بالمعنى أو اسم أو رقم، يقرا التصحيح", vm.liveCheck, vm::changeLiveCheck)
     SwitchRow("صفرة واهتزاز بالمحادثة بدون أزرار", "الهاتف على الطاولة وما أحد يباوع عليه: صفرة واهتزاز لما يبدأ يسمع، وصفرتين لما يوقف", vm.cuesOn, vm::changeCues)

@@ -104,9 +104,13 @@ object GeminiSmart {
      * (share of words heard right): flash-lite-latest 28% in 2 s (it guesses sentences),
      * 3.1-flash-lite 70% in 2 s, flash-latest 91% in 8-15 s. The app runs the fast one for an
      * instant draft and the accurate one in parallel, and only speaks the accurate result.
+     * flash-latest later stopped answering (503 "high demand" or timeouts on 26 of 27 clips, then 9 of 10 real ones).
+     * On 12 noisy clips 3.5-flash answered every time, 11 of them in 2.5-3.7 s, and heard 81% of the words
+     * (3.1-flash-lite 75% in the same run); 3.8-flash failed all 12 (busy) on free keys, but on a paid key it
+     * answered all 12 with 93%, so the accurate model depends on the key ([KeyTier]).
      */
     const val HEAR_FAST = "gemini-3.1-flash-lite"
-    const val HEAR_ACCURATE = "gemini-flash-latest"
+    val HEAR_ACCURATE get() = KeyTier.accurateModel()
 
     /**
      * Writes down exactly what was said: verbatim, Iraqi spelling kept, nothing corrected or completed.

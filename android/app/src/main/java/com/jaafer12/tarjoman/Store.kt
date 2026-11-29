@@ -38,6 +38,9 @@ class Store(ctx: Context) {
     /** The traveller's own words, one per line: "right" or "wrong = right" (see [Iraqi.parse]). */
     var myWords: String get() = p.getString("myWords", "") ?: ""; set(v) = p.edit().putString("myWords", v).apply()
     /** The user's own Gemini API key. Kept only in this app's private storage (backup is off). */
+    /** "fingerprint:PAID|FREE:checkedAt" for the saved key (see [KeyTier]); never the key itself. */
+    var keyTier: String? get() = p.getString("keyTier", null); set(v) = p.edit().putString("keyTier", v).apply()
+
     var geminiKey: String?
         get() = p.getString("geminiKey", null)?.let(::cleanKey)?.takeIf { it.isNotBlank() }
         set(v) = p.edit().putString("geminiKey", v?.let(::cleanKey)).apply()
