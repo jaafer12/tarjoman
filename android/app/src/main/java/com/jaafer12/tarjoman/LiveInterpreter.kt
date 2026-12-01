@@ -173,6 +173,9 @@ class LiveInterpreter(
         if (!active) return
         ready = false
         when {
+            // the key is fine, only this model has no free tier on its project: the next model may have one
+            reason.contains("free tier", true) && !gotAnything && modelIndex < MODELS.lastIndex -> { modelIndex++; connect() }
+            reason.contains("free tier", true) -> close("الترجمة الفورية ما تشتغل بهذا المفتاح المجاني. استخدم زر المايك العادي")
             code == 401 || code == 403 || reason.contains("API key", true) -> {
                 GeminiLink.failed(GeminiVoice.KeyException())
                 close("مفتاح Gemini غلط أو مو مفعّل")

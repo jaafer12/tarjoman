@@ -32,10 +32,19 @@ const val UNHEARD = "…"
 const val NO_CREDIT = "رصيد مفتاح Gemini خلص. اشحنه من aistudio.google.com أو حط مفتاح ثاني بالإعدادات"
 
 /** What to tell the user when a Gemini request failed. */
+/** The same words, ignoring punctuation, spaces and Arabic marks (the two hearing models write those differently). */
+fun sameWords(a: String?, b: String?): Boolean {
+    fun core(s: String?) = s.orEmpty().filter { it.isLetterOrDigit() && it !in 'ً'..'ٟ' }
+        .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا').replace('ى', 'ي').replace('ي', 'ی').replace('ك', 'ک')
+    val x = core(a)
+    return x.isNotEmpty() && x == core(b)
+}
+
 fun geminiErrorText(e: Throwable?): String = when (e) {
     is GeminiVoice.KeyException -> "مفتاح Gemini غلط أو مو مفعّل"
     is GeminiVoice.QuotaException -> if (e.credit) NO_CREDIT else "خلصت الحصة المجانية هسه، جرّب بعد شوية"
     is GeminiVoice.LocationException -> GEMINI_LOCATION
+    is GeminiVoice.NotFreeException -> "حساب Google لهذا المفتاح ما يسمح بالصوت المجاني. سوّ مفتاح من حساب Google ثاني"
     else -> NO_GEMINI
 }
 
@@ -274,9 +283,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val fast = async { runCatching { GeminiSmart.transcribe(wav, lang, key, GeminiSmart.HEAR_FAST, store.names) } }
                     val quick = fast.await().getOrNull()
                     val quickAt = SystemClock.elapsedRealtime()
+                    var draft = ""
                     if (!quick.isNullOrBlank() && accurate?.isActive == true) {
                         hearingStage = if (lang == Lang.AR) "يتأكد من كلامك…" else "در حال بررسی…"
-                        val draft = runCatching { translator.translate(quick, lang, smart = true, context = turns.toList()).text }.getOrDefault("")
+                        draft = runCatching { translator.translate(quick, lang, smart = true, context = turns.toList()).text }.getOrDefault("")
                         if (accurate.isActive) onDraft(quick, draft)
                     }
                     val sure: Result<String>? = when {
@@ -295,7 +305,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         return@coroutineScope
                     }
                     hearingStage = if (lang == Lang.AR) "يترجم…" else "در حال ترجمه…"
-                    val t = translator.translate(heard, lang, smart = true, context = turns.toList()).text
+                    // The accurate model heard the same words: the draft is already their translation. Asking again
+                    // costs a request (free keys get few a minute) and a second or two of waiting.
+                    val t = if (draft.isNotBlank() && sameWords(heard, quick)) draft
+                        else translator.translate(heard, lang, smart = true, context = turns.toList()).text
                     remember(lang, heard, t)
                     onFinal(heard, t)
                 }
@@ -986,7 +999,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             for ((i, t) in todo.withIndex()) {
                 prefetch = i to todo.size
                 var f = speaker.aiFile(t, Lang.FA)
-                if (f == null && (speaker.lastAiError as? GeminiVoice.QuotaException)?.credit == false) { delay(20_000); f = speaker.aiFile(t, Lang.FA) }
+                // a refused voice model rests a minute (GeminiVoice), so wait it out once before trying again
+                if (f == null && (speaker.lastAiError as? GeminiVoice.QuotaException)?.credit == false) { delay(61_000); f = speaker.aiFile(t, Lang.FA) }
                 failures = if (f == null) failures + 1 else 0
                 val e = speaker.lastAiError
                 // Without a VPN in Iran every phrase waited out its own timeout: stop and say why instead.

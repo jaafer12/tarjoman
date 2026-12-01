@@ -20,6 +20,8 @@ object GeminiVoice {
     /** [credit]: the prepaid balance is used up (it does not come back by waiting, unlike the free per-minute limit). */
     class QuotaException(val credit: Boolean = false) : IOException("quota")
     class KeyException : IOException("bad key")
+    /** The key works, but this model has no free tier on its project ("free tier is not available"): another model may. */
+    class NotFreeException : IOException("not on the free tier")
     /** Google refuses Gemini from Iran's internet ("User location is not supported"): only a VPN helps. */
     class LocationException : IOException("location")
 
@@ -30,8 +32,14 @@ object GeminiVoice {
     fun failure(c: HttpURLConnection): IOException {
         val code = c.responseCode
         val body = runCatching { c.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
+        return errorFor(code, body)
+    }
+
+    fun errorFor(code: Int, body: String): IOException {
         return when {
             body.contains("location is not supported", true) -> LocationException()
+            // 403 too, but only for this model: tested, a free key got it from flash-tts while flash-lite-tts answered
+            body.contains("free tier is not available", true) -> NotFreeException()
             code == 401 || code == 403 || body.contains("API_KEY_INVALID") || body.contains("API key not valid", true) || body.contains("API key expired", true) -> KeyException()
             code == 402 || body.contains("prepayment credits", true) -> QuotaException(credit = true)
             code == 429 || body.contains("RESOURCE_EXHAUSTED") -> QuotaException()
@@ -47,6 +55,12 @@ object GeminiVoice {
         val voice = if (male) "Charon" else "Kore"
         var last: Exception? = null
         for (model in MODELS) {
+            val rested = restingUntil[model]
+            if (rested != null && rested.key == key && System.currentTimeMillis() < rested.until) {
+                // refused a moment ago: asking again only waits for the same refusal. The clearer reason wins.
+                if (last !is NotFreeException) last = rested.why
+                continue
+            }
             try {
                 return call(model, prompt, voice, key)
             } catch (e: KeyException) {
@@ -55,10 +69,26 @@ object GeminiVoice {
                 throw e
             } catch (e: Exception) {
                 if (e.isNoConnection()) throw e // the other model is on the same server: do not wait twice
-                last = e
+                when {
+                    e is QuotaException && !e.credit -> rest(model, key, QUOTA_REST_MS, e)
+                    e is NotFreeException -> rest(model, key, NOT_FREE_REST_MS, e)
+                }
+                if (last !is NotFreeException) last = e
             }
         }
         throw last ?: IOException("gemini")
+    }
+
+    /** Free keys get only a few voice requests a minute; a model that refused is skipped for a while (per key). */
+    private class Rest(val key: String, val until: Long, val why: IOException)
+    private val restingUntil = java.util.concurrent.ConcurrentHashMap<String, Rest>()
+    private const val QUOTA_REST_MS = 60_000L
+    // Seen on a free key: Google switched off the free tier for its whole project minutes after it worked.
+    // That does not come back soon; a new key (another Google account) does.
+    private const val NOT_FREE_REST_MS = 60 * 60_000L
+
+    private fun rest(model: String, key: String, ms: Long, why: IOException) {
+        restingUntil[model] = Rest(key, System.currentTimeMillis() + ms, why)
     }
 
     private suspend fun call(model: String, prompt: String, voice: String, key: String): ByteArray = withContext(Dispatchers.IO) {
@@ -73,8 +103,10 @@ object GeminiVoice {
         val c = URI("https://${GeminiLink.host}/v1beta/models/$model:generateContent").toURL().openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
-            c.connectTimeout = 10000
-            c.readTimeout = 25000
+            // Tested on free keys: a sentence's voice comes in ~3 s. Waiting 25 s more only kept the user hanging
+            // with no sound; after 15 s the app gives up and says why.
+            c.connectTimeout = 8000
+            c.readTimeout = 15000
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             c.setRequestProperty("x-goog-api-key", key)
