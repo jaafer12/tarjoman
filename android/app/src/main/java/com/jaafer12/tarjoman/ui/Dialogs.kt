@@ -242,6 +242,8 @@ fun SettingsDialog(vm: AppViewModel) {
                 SwitchRow("ترجمة فورية أثناء الكتابة", "بدون ما تضغط زر", vm.live, vm::changeLive)
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.outline)
                 AiVoiceSection(vm)
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.outline)
+                ElevenSection(vm)
                 val today = Usage.days.collectAsState().value.lastOrNull()
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -277,6 +279,41 @@ fun SettingsDialog(vm: AppViewModel) {
         },
         confirmButton = { TextButton(onClick = { vm.showSettings = false }) { Text("تم") } },
     )
+}
+
+/** The optional ElevenLabs Persian voice: a key field, or the key's state with a test and a remove button. */
+@Composable
+private fun ElevenSection(vm: AppViewModel) {
+    val c = MaterialTheme.colorScheme
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("صوت فارسي ElevenLabs", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text("اختياري", fontSize = 12.sp, color = c.onSurfaceVariant)
+    }
+    if (!vm.hasElevenKey) {
+        var key by remember { mutableStateOf("") }
+        Text(
+            "صوت فارسي أوضح وأسرع (ثانية وحدة بدل ثلاث)، وما ينقطع مثل مفتاح Gemini المجاني. يحتاج اشتراك ElevenLabs ومفتاحه من elevenlabs.io. ينحفظ بهذا الهاتف بس.",
+            fontSize = 13.sp, color = c.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(6.dp))
+        androidx.compose.material3.OutlinedTextField(
+            value = key, onValueChange = { key = it }, singleLine = true,
+            label = { Text("مفتاح ElevenLabs") },
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(6.dp))
+        Button(onClick = { vm.saveElevenKey(key) }, enabled = key.trim().length > 20) { Text("احفظ وجرّب الصوت") }
+        return
+    }
+    Text(
+        if (vm.elevenTesting) "يجرّب الصوت…" else "المفتاح محفوظ ✓ الجمل الفارسية تنقرى بصوت ElevenLabs. إذا ما اشتغل، يرجع لصوت Gemini.",
+        fontSize = 13.sp, color = c.onSurfaceVariant,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = vm::testEleven, enabled = !vm.elevenTesting) { Text("جرّب الصوت") }
+        TextButton(onClick = vm::removeElevenKey) { Text("احذف المفتاح", color = c.error) }
+    }
 }
 
 @Composable

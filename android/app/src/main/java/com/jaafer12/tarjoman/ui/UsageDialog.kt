@@ -131,7 +131,7 @@ fun UsageDialog(vm: AppViewModel) {
                     // what today was spent on
                     Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Tile(Ic.Translate, TextColor, "${today.text}", "ترجمة وسماع بـ Gemini", money(today.textUsd), Modifier.weight(1f))
-                        Tile(Ic.Speaker, VoiceColor, "${today.voice}", "نطق بالصوت", money(today.voiceUsd), Modifier.weight(1f))
+                        Tile(Ic.Speaker, VoiceColor, "${today.voice}", "نطق بالصوت", money(today.voiceUsd) + if (today.elChars > 0) " + ElevenLabs" else "", Modifier.weight(1f))
                     }
                     Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Tile(Ic.Chat, LiveColor, minutes(today.liveSec), "ترجمة فورية", money(today.liveUsd), Modifier.weight(1f))

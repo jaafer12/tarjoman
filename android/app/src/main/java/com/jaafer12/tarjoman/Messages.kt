@@ -22,6 +22,7 @@ fun sameWords(a: String?, b: String?): Boolean {
 
 /** What to tell the user when a Gemini request failed. */
 fun geminiErrorText(e: Throwable?): String = when (e) {
+    is ElevenVoice.Failure -> e.message ?: NO_GEMINI
     is GeminiVoice.KeyException -> "مفتاح Gemini غلط أو مو مفعّل"
     is GeminiVoice.QuotaException -> if (e.credit) NO_CREDIT else "خلصت الحصة المجانية هسه، جرّب بعد شوية"
     is GeminiVoice.LocationException -> GEMINI_LOCATION

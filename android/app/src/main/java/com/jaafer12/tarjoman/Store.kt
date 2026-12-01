@@ -50,6 +50,11 @@ class Store(ctx: Context) {
      * The live connection refuses them with an error that closed the app, so keep only key characters.
      */
     private fun cleanKey(k: String) = k.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '.' || it == '_' || it == '-' }
+    /** The optional ElevenLabs key for the Persian voice (see [ElevenVoice]). Kept like the Gemini key: this phone only. */
+    var elevenKey: String?
+        get() = p.getString("elevenKey", null)?.let(::cleanKey)?.takeIf { it.isNotBlank() }
+        set(v) = p.edit().putString("elevenKey", v?.let(::cleanKey)).apply()
+
     var from: Lang get() = Lang.of(p.getString("from", "ar")); set(v) = p.edit().putString("from", v.code).apply()
     var lastSeenVersion: String? get() = p.getString("lastSeenVersion", null); set(v) = p.edit().putString("lastSeenVersion", v).apply()
 

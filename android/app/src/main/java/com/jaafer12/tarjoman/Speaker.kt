@@ -17,6 +17,7 @@ import kotlin.coroutines.resume
 
 /**
  * Speaks a translation out loud for the other person.
+ * 0) Persian with an ElevenLabs key: the ElevenLabs voice (optional, faster), then the Gemini voice.
  * 1) A natural Google voice (Persian or Arabic), saved to the phone so it replays offline.
  * 2) If that fails, the phone's own text-to-speech voice, when it has that language.
  * "Loud" mode raises media volume while speaking and adds a loudness boost.
@@ -128,13 +129,48 @@ class Speaker(private val ctx: Context, private val store: Store) {
     private fun aiCacheFile(text: String, lang: Lang): File =
         File(cacheDir, sha1("ai2|${lang.code}|${store.maleVoice}|${text.trim()}") + ".wav")
 
-    fun hasAiVoice(text: String, lang: Lang): Boolean = aiCacheFile(text, lang).let { it.isFile && it.length() > 1000 }
+    private fun elevenCacheFile(text: String, lang: Lang): File =
+        File(cacheDir, sha1("el1|${lang.code}|${store.maleVoice}|${text.trim()}") + ".wav")
 
-    /** The saved AI voice for this text, or a new one from Gemini when a key is set and the phone is online. */
+    /** ElevenLabs speaks Persian only: the Arabic side is Iraqi, which Gemini's voice says better. */
+    private fun usesEleven(lang: Lang) = lang == Lang.FA && store.elevenKey != null
+
+    private fun File.ready() = isFile && length() > 1000
+
+    fun hasAiVoice(text: String, lang: Lang): Boolean =
+        (usesEleven(lang) && elevenCacheFile(text, lang).ready()) || aiCacheFile(text, lang).ready()
+
+    /** Why the ElevenLabs voice last failed, for its test button. */
+    var lastElevenError: Exception? = null
+        private set
+
+    /** The ElevenLabs voice only (saved like the others), or null with [lastElevenError] set. */
+    suspend fun elevenFile(text: String, lang: Lang): File? {
+        val f = elevenCacheFile(text, lang)
+        if (f.ready()) return f
+        val key = store.elevenKey ?: return null
+        if (!ctx.isOnline()) return null
+        return try {
+            writeAtomically(f, ElevenVoice.synthesize(text.trim(), lang, key, store.maleVoice))
+            lastElevenError = null
+            f
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            lastElevenError = e
+            null
+        }
+    }
+
+    /**
+     * The saved AI voice for this text, or a new one: from ElevenLabs first when its key is set (Persian),
+     * else or after it fails from Gemini, when a key is set and the phone is online.
+     */
     suspend fun aiFile(text: String, lang: Lang): File? {
+        if (usesEleven(lang)) elevenFile(text, lang)?.let { return it }
         val f = aiCacheFile(text, lang)
-        if (f.isFile && f.length() > 1000) return f
-        val key = store.geminiKey ?: return null
+        if (f.ready()) return f
+        val key = store.geminiKey ?: return lastElevenError?.let { lastAiError = it; null }
         if (!ctx.isOnline()) return null
         // Gemini does not answer on this network (Iran without a VPN): say so now instead of waiting ~10 s
         if (!GeminiLink.usable) { lastAiError = GeminiLink.error(); return null }

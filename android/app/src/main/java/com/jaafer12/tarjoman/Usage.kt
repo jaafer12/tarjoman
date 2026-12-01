@@ -24,18 +24,20 @@ object Usage {
         val liveSec: Double = 0.0, val liveUsd: Double = 0.0,
         /** Translations by Google / MyMemory: no key, nothing to pay. */
         val free: Int = 0,
+        /** Characters spoken by the optional ElevenLabs voice: paid from the user's monthly ElevenLabs credits, not here. */
+        val elChars: Int = 0,
     ) {
         val usd get() = textUsd + voiceUsd + liveUsd
         val isEmpty get() = text == 0 && voice == 0 && liveSec < 1 && free == 0
 
         fun toJson(): String = JSONObject().put("t", text).put("tu", textUsd).put("v", voice).put("vu", voiceUsd)
-            .put("ls", liveSec).put("lu", liveUsd).put("f", free).toString()
+            .put("ls", liveSec).put("lu", liveUsd).put("f", free).put("e", elChars).toString()
 
         companion object {
             fun of(date: String, json: String?): Day = if (json == null) Day(date) else runCatching {
                 val o = JSONObject(json)
                 Day(date, o.optInt("t"), o.optDouble("tu", 0.0), o.optInt("v"), o.optDouble("vu", 0.0),
-                    o.optDouble("ls", 0.0), o.optDouble("lu", 0.0), o.optInt("f"))
+                    o.optDouble("ls", 0.0), o.optDouble("lu", 0.0), o.optInt("f"), o.optInt("e"))
             }.getOrDefault(Day(date))
         }
     }
@@ -99,6 +101,9 @@ object Usage {
         if (inSec <= 0 && outSec <= 0) return
         update { it.copy(liveSec = it.liveSec + inSec, liveUsd = it.liveUsd + liveCost(inSec, outSec)) }
     }
+
+    /** One sentence spoken by ElevenLabs: a voice, at no Gemini cost. */
+    fun eleven(chars: Int) = update { it.copy(voice = it.voice + 1, elChars = it.elChars + chars) }
 
     fun freeTranslation() = update { it.copy(free = it.free + 1) }
 

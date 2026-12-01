@@ -808,7 +808,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val ok = speaker.speak(text, lang)
             if (!ok) say(
                 when {
-                    lang == Lang.FA && store.geminiKey == null -> "حتى تسمع صوت فارسي، أضف مفتاح Gemini من الإعدادات"
+                    lang == Lang.FA && store.geminiKey == null && store.elevenKey == null -> "حتى تسمع صوت فارسي، أضف مفتاح Gemini من الإعدادات"
                     speaker.lastAiError != null -> aiErrorText()
                     else -> "ما گدرت أشغّل الصوت بدون إنترنت. استخدم «كبّر» خلّي الطرف يقرا"
                 },
@@ -864,6 +864,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun removeKey() { store.geminiKey = null; hasKey = false; GeminiLink.keyChanged(); checkKeyTier(); say("انحذف المفتاح") }
+
+    // ---------- optional ElevenLabs Persian voice ----------
+    var hasElevenKey by mutableStateOf(store.elevenKey != null); private set
+    var elevenTesting by mutableStateOf(false); private set
+
+    fun saveElevenKey(k: String) {
+        store.elevenKey = k.ifBlank { null }
+        hasElevenKey = store.elevenKey != null
+        prep.countCached()
+        if (hasElevenKey) testEleven()
+    }
+
+    fun removeElevenKey() {
+        store.elevenKey = null; hasElevenKey = false; prep.countCached()
+        say(if (store.geminiKey != null) "انحذف مفتاح ElevenLabs. الصوت الفارسي يرجع لـ Gemini" else "انحذف مفتاح ElevenLabs")
+    }
+
+    /** Speaks a Persian sentence with ElevenLabs itself, so a wrong key or empty credit shows here, not mid-conversation. */
+    fun testEleven() {
+        if (elevenTesting) return
+        elevenTesting = true
+        viewModelScope.launch {
+            val text = "سلام! من ترجمان هستم. صدای من را واضح می‌شنوید؟"
+            val f = speaker.elevenFile(text, Lang.FA)
+            elevenTesting = false
+            if (f != null) speak(text, Lang.FA) else say(geminiErrorText(speaker.lastElevenError ?: java.io.IOException()).let {
+                if (speaker.lastElevenError == null) "ماكو إنترنت" else it
+            })
+        }
+    }
 
     /** Paid or free key, which picks the accurate hearing model (see [KeyTier]). */
     var keyTier by mutableStateOf(KeyTier.Tier.UNKNOWN); private set

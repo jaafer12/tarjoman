@@ -31,7 +31,7 @@ class TravelPrep(
     /** Saves the AI voice of every ready-made phrase, so they all play without internet in Iran. */
     fun prefetchPhrases() {
         if (prefetch != null) return
-        if (store.geminiKey == null) { say("أضف مفتاح Gemini أولاً"); return }
+        if (store.geminiKey == null && store.elevenKey == null) { say("أضف مفتاح Gemini أولاً"); return }
         scope.launch {
             val todo = phraseTexts.filterNot { speaker.hasAiVoice(it, Lang.FA) }
             var failures = 0
