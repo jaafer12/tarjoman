@@ -114,6 +114,7 @@ object GeminiVoice {
             if (c.responseCode !in 200..299) throw failure(c)
             GeminiLink.worked()
             val json = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+            Usage.gemini(model, json)
             val data = json.getJSONArray("candidates").getJSONObject(0).getJSONObject("content")
                 .getJSONArray("parts").getJSONObject(0).getJSONObject("inlineData")
             val bytes = Base64.decode(data.getString("data"), Base64.DEFAULT)

@@ -920,8 +920,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun closeCrash() { CrashLog.clear(getApplication()); crashReport = null }
 
     var showSettings by mutableStateOf(false)
+    /** The "my usage today" screen: what the Gemini key spent (see [Usage]). */
+    var showUsage by mutableStateOf(false)
 
     init {
+        Usage.init(app)
         Iraqi.mine = Iraqi.parse(store.myWords)
         GeminiLink.onChange = linkListener
         GeminiLink.start(app) { store.geminiKey }

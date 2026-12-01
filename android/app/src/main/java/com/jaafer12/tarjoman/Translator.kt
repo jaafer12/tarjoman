@@ -48,10 +48,10 @@ class Translator(private val ctx: Context, private val store: Store) {
         store.memo(from, "s2|$t")?.let { return Result(it, "Google (محفوظة)") }
         val online = ctx.isOnline()
         if (online) {
-            attempt { googleTranslate(plain, from) }?.let { store.putMemo(from, "s2|$t", it); return Result(it, "Google") }
-            attempt { myMemory(plain, from) }?.let { store.putMemo(from, "s2|$t", it); return Result(it, "MyMemory") }
+            attempt { googleTranslate(plain, from) }?.let { store.putMemo(from, "s2|$t", it); Usage.freeTranslation(); return Result(it, "Google") }
+            attempt { myMemory(plain, from) }?.let { store.putMemo(from, "s2|$t", it); Usage.freeTranslation(); return Result(it, "MyMemory") }
         }
-        attempt { client(from).translate(plain).await() }?.let { return Result(it, "بدون إنترنت") }
+        attempt { client(from).translate(plain).await() }?.let { Usage.freeTranslation(); return Result(it, "بدون إنترنت") }
         throw Failed(offline = !online)
     }
 

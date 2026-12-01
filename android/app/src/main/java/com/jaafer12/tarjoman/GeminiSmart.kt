@@ -269,6 +269,7 @@ object GeminiSmart {
             if (c.responseCode !in 200..299) throw GeminiVoice.failure(c)
             GeminiLink.worked()
             val json = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+            Usage.gemini(model, json)
             val parts = json.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
             buildString { for (i in 0 until parts.length()) append(parts.getJSONObject(i).optString("text")) }
         } catch (e: Exception) {

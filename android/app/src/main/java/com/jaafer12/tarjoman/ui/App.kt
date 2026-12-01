@@ -140,6 +140,7 @@ fun App(vm: AppViewModel) {
     vm.show?.let { ShowDialog(it, vm) }
     if (vm.updates.showNews) NewsDialog(vm)
     if (vm.showSettings) SettingsDialog(vm)
+    if (vm.showUsage) UsageDialog(vm)
     if (vm.updates.showUpdate) UpdateDialog(vm)
     if (vm.note != null) NoteDialog(vm, withMic)
     vm.crashReport?.let { report -> if (!vm.updates.showNews) CrashDialog(report, vm) }
@@ -173,6 +174,7 @@ private fun TopBar(vm: AppViewModel) {
                 }
                 if (vm.updates.update != null) Box(Modifier.padding(10.dp).size(10.dp).clip(CircleShape).background(Saffron).align(Alignment.TopStart))
             }
+            IconButton(onClick = { vm.showUsage = true }) { Icon(Ic.Meter, "استهلاكي اليوم", tint = Color.White) }
             IconButton(onClick = { vm.prep.refreshOffline(); vm.showSettings = true }) { Icon(Ic.Settings, "الإعدادات", tint = Color.White) }
         }
     }

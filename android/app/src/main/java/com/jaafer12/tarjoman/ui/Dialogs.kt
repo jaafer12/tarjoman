@@ -47,6 +47,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.jaafer12.tarjoman.AppViewModel
 import com.jaafer12.tarjoman.ShowData
+import com.jaafer12.tarjoman.Usage
 
 /** Full screen, huge text, for showing the other person. Keeps the screen on. */
 @Composable
@@ -241,6 +242,14 @@ fun SettingsDialog(vm: AppViewModel) {
                 SwitchRow("ترجمة فورية أثناء الكتابة", "بدون ما تضغط زر", vm.live, vm::changeLive)
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.outline)
                 AiVoiceSection(vm)
+                val today = Usage.days.collectAsState().value.lastOrNull()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("استهلاكي اليوم", fontWeight = FontWeight.Bold)
+                        Text(money(today?.usd ?: 0.0) + "  ·  " + dinars(today?.usd ?: 0.0), fontSize = 13.sp, color = c.onSurfaceVariant)
+                    }
+                    TextButton(onClick = { vm.showSettings = false; vm.showUsage = true }) { Text("التفاصيل") }
+                }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.outline)
                 Text("ترجمة بدون إنترنت", fontWeight = FontWeight.Bold)
                 Text(

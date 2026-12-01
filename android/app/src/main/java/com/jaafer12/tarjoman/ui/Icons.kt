@@ -29,5 +29,6 @@ object Ic {
     val Search = icon("search", "M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 14 15.5l.3.3v.8l5 5 1.5-1.5-5-5Zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Z")
     val Close = icon("close", "M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z")
     val Send = icon("send", "M2 21 23 12 2 3v7l15 2-15 2z")
+    val Meter = icon("meter", "M4 20h16v2H4v-2Zm1-9h3v8H5v-8Zm5.5-5h3v13h-3V6Zm5.5 3h3v10h-3V9Z")
     val Flip = icon("flip", "M12 4V1L8 5l4 4V6a6 6 0 0 1 6 6h2a8 8 0 0 0-8-8Zm0 14a6 6 0 0 1-6-6H4a8 8 0 0 0 8 8v3l4-4-4-4v3Z")
 }

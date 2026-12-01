@@ -262,6 +262,7 @@ class LiveInterpreter(
                 if (pcm.isEmpty()) continue
                 val now = SystemClock.uptimeMillis()
                 playEndAt = maxOf(playEndAt, now) + pcm.size * 1000L / (OUT_RATE * 2)
+                heardBytes.addAndGet(pcm.size.toLong())
                 playQueue.put(pcm)
                 ui { events.onState(State.SPEAKING) }
             }
@@ -284,7 +285,13 @@ class LiveInterpreter(
         }
     }
 
+    /** Audio sent to and received from Gemini since the last count, for [Usage]. */
+    private val sentBytes = java.util.concurrent.atomic.AtomicLong()
+    private val heardBytes = java.util.concurrent.atomic.AtomicLong()
+    private fun countUsage() = Usage.live(sentBytes.getAndSet(0) / (IN_RATE * 2.0), heardBytes.getAndSet(0) / (OUT_RATE * 2.0))
+
     private fun finishTurn() {
+        countUsage()
         finishing = null
         if (!active) return
         if (SystemClock.uptimeMillis() < playEndAt) { scheduleFinish(); return }
@@ -311,6 +318,7 @@ class LiveInterpreter(
         if (!active) return
         active = false
         ready = false
+        countUsage()
         finishing?.let { main.removeCallbacks(it) }
         runCatching { ws?.close(1000, null) }
         ws = null
@@ -381,7 +389,9 @@ class LiveInterpreter(
                 val socket = ws
                 if (ready && socket != null) while (pending.isNotEmpty()) {
                     // take the chunk first: with no socket the queue must still empty (it once spun forever here)
-                    val data = Base64.encodeToString(pending.removeFirst(), Base64.NO_WRAP)
+                    val chunkBytes = pending.removeFirst()
+                    sentBytes.addAndGet(chunkBytes.size.toLong())
+                    val data = Base64.encodeToString(chunkBytes, Base64.NO_WRAP)
                     socket.send(
                         JSONObject().put(
                             "realtimeInput",
