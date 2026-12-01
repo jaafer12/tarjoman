@@ -200,11 +200,11 @@ fun CrashDialog(report: String, vm: AppViewModel) {
 fun NewsDialog(vm: AppViewModel) {
     val c = MaterialTheme.colorScheme
     AlertDialog(
-        onDismissRequest = { vm.closeNews() },
+        onDismissRequest = { vm.updates.closeNews() },
         title = { Text("ما الجديد · v${vm.version}") },
         text = {
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                vm.changelog.forEach { e ->
+                vm.updates.changelog.forEach { e ->
                     val current = e.version == vm.version
                     Surface(
                         shape = RoundedCornerShape(16.dp), color = if (current) c.primaryContainer else c.surface,
@@ -223,7 +223,7 @@ fun NewsDialog(vm: AppViewModel) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { vm.closeNews() }) { Text("تمام") } },
+        confirmButton = { TextButton(onClick = { vm.updates.closeNews() }) { Text("تمام") } },
     )
 }
 
@@ -244,16 +244,16 @@ fun SettingsDialog(vm: AppViewModel) {
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.outline)
                 Text("ترجمة بدون إنترنت", fontWeight = FontWeight.Bold)
                 Text(
-                    if (vm.offlineReady) "جاهزة ✓ لو انقطع النت، الترجمة تشتغل على الهاتف."
+                    if (vm.prep.offlineReady) "جاهزة ✓ لو انقطع النت، الترجمة تشتغل على الهاتف."
                     else "نزّل حزمة العربي والفارسي (حوالي ٦٠ ميغا) قبل السفر، حتى تترجم بدون نت.",
                     fontSize = 13.sp, color = c.onSurfaceVariant,
                 )
-                if (!vm.offlineReady) {
+                if (!vm.prep.offlineReady) {
                     Spacer(Modifier.height(6.dp))
-                    Button(onClick = vm::downloadOffline, enabled = !vm.offlineDownloading) {
-                        Text(if (vm.offlineDownloading) "ينزّل…" else "نزّل الحزمة")
+                    Button(onClick = vm.prep::downloadOffline, enabled = !vm.prep.offlineDownloading) {
+                        Text(if (vm.prep.offlineDownloading) "ينزّل…" else "نزّل الحزمة")
                     }
-                    if (vm.offlineDownloading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
+                    if (vm.prep.offlineDownloading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
                 }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.outline)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -261,9 +261,9 @@ fun SettingsDialog(vm: AppViewModel) {
                         Text("الإصدار ${vm.version}", fontWeight = FontWeight.Bold)
                         Text("التحديثات من GitHub", fontSize = 13.sp, color = c.onSurfaceVariant)
                     }
-                    TextButton(onClick = { vm.checkUpdate(true) }, enabled = !vm.checking) { Text(if (vm.checking) "يتحقق…" else "تحقق من التحديث") }
+                    TextButton(onClick = { vm.updates.checkUpdate(true) }, enabled = !vm.updates.checking) { Text(if (vm.updates.checking) "يتحقق…" else "تحقق من التحديث") }
                 }
-                TextButton(onClick = { vm.showSettings = false; vm.showNews = true }) { Text("ما الجديد") }
+                TextButton(onClick = { vm.showSettings = false; vm.updates.showNews = true }) { Text("ما الجديد") }
             }
         },
         confirmButton = { TextButton(onClick = { vm.showSettings = false }) { Text("تم") } },
@@ -353,13 +353,13 @@ private fun AiVoiceSection(vm: AppViewModel) {
         TextButton(onClick = vm::removeKey) { Text("احذف المفتاح", color = c.error) }
     }
     Spacer(Modifier.height(6.dp))
-    Text("أصوات العبارات الجاهزة بدون إنترنت: ${vm.phrasesCached} من ${vm.phraseCount}", fontSize = 13.sp)
-    val p = vm.prefetch
+    Text("أصوات العبارات الجاهزة بدون إنترنت: ${vm.prep.phrasesCached} من ${vm.prep.phraseCount}", fontSize = 13.sp)
+    val p = vm.prep.prefetch
     if (p != null) {
         LinearProgressIndicator(progress = { if (p.second == 0) 1f else p.first.toFloat() / p.second }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
         Text("ينزّل ${p.first + 1} من ${p.second}… خلّي التطبيق مفتوح", fontSize = 12.sp, color = c.onSurfaceVariant)
-    } else if (vm.phrasesCached < vm.phraseCount) {
-        OutlinedButton(onClick = vm::prefetchPhrases) { Text("نزّل أصوات كل العبارات قبل السفر") }
+    } else if (vm.prep.phrasesCached < vm.prep.phraseCount) {
+        OutlinedButton(onClick = vm.prep::prefetchPhrases) { Text("نزّل أصوات كل العبارات قبل السفر") }
     }
 }
 
@@ -376,10 +376,10 @@ private fun SwitchRow(title: String, sub: String, value: Boolean, onChange: (Boo
 
 @Composable
 fun UpdateDialog(vm: AppViewModel) {
-    val r = vm.update ?: run { vm.showUpdate = false; return }
-    val p = vm.downloadProgress
+    val r = vm.updates.update ?: run { vm.updates.showUpdate = false; return }
+    val p = vm.updates.downloadProgress
     AlertDialog(
-        onDismissRequest = { if (p == null) vm.showUpdate = false },
+        onDismissRequest = { if (p == null) vm.updates.showUpdate = false },
         title = { Text("تحديث جديد ${r.version}") },
         text = {
             Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -393,8 +393,8 @@ fun UpdateDialog(vm: AppViewModel) {
             }
         },
         confirmButton = {
-            Button(onClick = vm::installUpdate, enabled = p == null) { Text("نزّل وثبّت") }
+            Button(onClick = vm.updates::installUpdate, enabled = p == null) { Text("نزّل وثبّت") }
         },
-        dismissButton = { TextButton(onClick = { vm.showUpdate = false }, enabled = p == null) { Text("بعدين", color = Color.Unspecified) } },
+        dismissButton = { TextButton(onClick = { vm.updates.showUpdate = false }, enabled = p == null) { Text("بعدين", color = Color.Unspecified) } },
     )
 }

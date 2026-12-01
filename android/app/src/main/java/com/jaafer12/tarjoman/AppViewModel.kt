@@ -2,7 +2,6 @@ package com.jaafer12.tarjoman
 
 import android.app.Application
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -18,46 +17,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
-
-/** Inside Iran, Google's AI is filtered: the connection silently stalls unless a VPN is on. */
-const val NO_GEMINI = "ما گدرت أوصل لـ Gemini. إذا أنت بإيران شغّل VPN، وإلا تأكد من الإنترنت"
-
-/** Google answered but refuses Gemini from this country (an Iranian internet address). */
-const val GEMINI_LOCATION = "Google ما يسمح بـ Gemini من إيران. شغّل VPN على دولة ثانية وحاول مرة ثانية"
-
-/** The key works but its prepaid balance is used up: waiting does not help. */
-/** Shown in place of a live turn's words until the recording is heard again. */
-const val UNHEARD = "…"
-
-const val NO_CREDIT = "رصيد مفتاح Gemini خلص. اشحنه من aistudio.google.com أو حط مفتاح ثاني بالإعدادات"
-
-/** What to tell the user when a Gemini request failed. */
-/** The same words, ignoring punctuation, spaces and Arabic marks (the two hearing models write those differently). */
-fun sameWords(a: String?, b: String?): Boolean {
-    fun core(s: String?) = s.orEmpty().filter { it.isLetterOrDigit() && it !in 'ً'..'ٟ' }
-        .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا').replace('ى', 'ي').replace('ي', 'ی').replace('ك', 'ک')
-    val x = core(a)
-    return x.isNotEmpty() && x == core(b)
-}
-
-fun geminiErrorText(e: Throwable?): String = when (e) {
-    is GeminiVoice.KeyException -> "مفتاح Gemini غلط أو مو مفعّل"
-    is GeminiVoice.QuotaException -> if (e.credit) NO_CREDIT else "خلصت الحصة المجانية هسه، جرّب بعد شوية"
-    is GeminiVoice.LocationException -> GEMINI_LOCATION
-    is GeminiVoice.NotFreeException -> "حساب Google لهذا المفتاح ما يسمح بالصوت المجاني. سوّ مفتاح من حساب Google ثاني"
-    else -> NO_GEMINI
-}
-
-/** What the Gemini indicator means: said when the user taps it, or when it changes while the app is used. */
-fun linkText(s: GeminiLink.State): String = when (s) {
-    GeminiLink.State.OK -> "Gemini شغّال ✓ الترجمة الذكية والصوت الفارسي يشتغلون"
-    GeminiLink.State.BLOCKED -> "Gemini ما يوصل على هذا النت. إذا أنت بإيران شغّل VPN. لحد ما يرجع، التطبيق يترجم ويسمع بالطريقة العادية"
-    GeminiLink.State.LOCATION -> GEMINI_LOCATION
-    GeminiLink.State.BAD_KEY -> "مفتاح Gemini غلط أو مو مفعّل. غيّره من الإعدادات"
-    GeminiLink.State.OFFLINE -> "ماكو إنترنت"
-    GeminiLink.State.NO_KEY -> "ما مضاف مفتاح Gemini. أضفه من الإعدادات"
-    GeminiLink.State.UNKNOWN -> "يفحص الاتصال بـ Gemini…"
-}
 
 /** Gemini takes at most 20 MB per request, and the audio grows by a third when sent. */
 private const val MAX_NOTE_BYTES = 14_000_000
@@ -90,6 +49,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages
     private fun say(m: String) { _messages.tryEmit(m) }
+
+    val history = HistoryBook(store, ::say)
+    val updates = UpdateCenter(app, store, viewModelScope, ::say)
+    val prep = TravelPrep(app, store, speaker, translator, viewModelScope, ::say)
 
     // ---------- translate screen ----------
     var from by mutableStateOf(store.from); private set
@@ -152,8 +115,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val r = translator.translate(text, from, smart = smart && smartReady(), context = turns.toList())
             output = r.text; engine = r.engine; provisional = partial; error = null
             if (partial) return
-            if (commit) { addHistory(text.trim(), r.text, from); remember(from, text.trim(), r.text); learnFix(text) }
-            else hJob = viewModelScope.launch { delay(2500); addHistory(text.trim(), r.text, from); remember(from, text.trim(), r.text); learnFix(text) }
+            if (commit) { history.add(text.trim(), r.text, from); remember(from, text.trim(), r.text); learnFix(text) }
+            else hJob = viewModelScope.launch { delay(2500); history.add(text.trim(), r.text, from); remember(from, text.trim(), r.text); learnFix(text) }
             if (speakAfter && store.autoSpeak) speak(r.text, from.other)
         } catch (e: CancellationException) {
             throw e
@@ -333,7 +296,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun mainFinal(lang: Lang, heard: String, t: String) {
         heardArabic(if (lang == Lang.AR) heard else null)
         input = heard; output = t; engine = "Gemini ذكي"; provisional = false; error = null
-        addHistory(heard, t, lang)
+        history.add(heard, t, lang)
         if (store.autoSpeak) speak(t, lang.other)
     }
 
@@ -382,7 +345,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun convFinal(lang: Lang, heard: String, t: String, spoken: Boolean = false) {
         setSide(lang, ConvSide(mine(lang), heard)); setSide(lang.other, ConvSide(theirs(lang.other), t))
         lastSpoken[lang.other] = t
-        addHistory(heard, t, lang)
+        history.add(heard, t, lang)
         if (!spoken) speak(t, lang.other) // the other person always hears it
     }
 
@@ -427,7 +390,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (!partial) {
                 remember(lang, text, r.text)
                 lastSpoken[other] = r.text
-                addHistory(text, r.text, lang)
+                history.add(text, r.text, lang)
                 speak(r.text, other) // the other person always hears it
             }
         } catch (e: CancellationException) {
@@ -569,7 +532,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             changeFrom(from)
             heardArabic(if (from == Lang.AR && h != UNHEARD) h else null)
             input = h; output = said; engine = "Gemini مباشر"; provisional = false; error = null
-            addHistory(h, said, from)
+            history.add(h, said, from)
             lastSpoken[from.other] = said
         } else {
             convFinal(from, h, said, spoken = true)
@@ -626,7 +589,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         return@coroutineScope
                     }
                     remember(from, sure!!, fixed)
-                    replaceHistory(shown, live, sure, fixed, from)
+                    history.replace(shown, live, sure, fixed, from)
                     lastSpoken[from.other] = fixed
                     canRedo = false
                     if (owner == "main") { input = sure; if (from == Lang.AR) heardArabic(sure); output = fixed; engine = "تصحيح تلقائي"; provisional = false }
@@ -643,7 +606,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A live turn's words heard again ([sure]: by the accurate model, and the translation checked right). */
     private fun showLiveWords(owner: String, from: Lang, live: String, old: String, words: String, sure: Boolean) {
-        replaceHistory(old, live, words, live, from)
+        history.replace(old, live, words, live, from)
         if (owner == "main") {
             if (output != live) return // a newer sentence is on screen
             input = words; if (from == Lang.AR) heardArabic(words)
@@ -737,7 +700,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 note = note?.copy(stage = "", lang = r.lang, heard = r.heard, translation = r.translation, draft = false)
                 remember(r.lang, r.heard, r.translation)
-                addHistory(r.heard, r.translation, r.lang)
+                history.add(r.heard, r.translation, r.lang)
                 lastSpoken[r.lang.other] = r.translation
                 if (store.autoSpeak) speak(r.translation, r.lang.other)
             }
@@ -768,7 +731,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val res = t.getOrNull()
             if (res == null || res.heard.isBlank()) { note = Note(incoming = false, error = if (res != null) "الصوت ما وضح، سجّل مرة ثانية" else noteError(t.exceptionOrNull())); return@launch }
             remember(res.lang, res.heard, res.translation)
-            addHistory(res.heard, res.translation, res.lang)
+            history.add(res.heard, res.translation, res.lang)
             makeNoteVoice(res.heard, res.translation, res.lang.other)
         }
     }
@@ -829,7 +792,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun sayReply(r: GeminiSmart.Reply) {
         replies = emptyList()
         remember(Lang.AR, r.ar, r.fa)
-        addHistory(r.ar, r.fa, Lang.AR)
+        history.add(r.ar, r.fa, Lang.AR)
         lastSpoken[Lang.FA] = r.fa
         setSide(Lang.AR, ConvSide(mine(Lang.AR), r.ar)); setSide(Lang.FA, ConvSide(theirs(Lang.FA), r.fa))
         changeFrom(Lang.AR); heardArabic(null); input = r.ar; output = r.fa; engine = "رد سريع"; provisional = false; error = null
@@ -859,38 +822,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun quick(q: String) { changeFrom(Lang.AR); heardArabic(null); input = q; submit() }
 
-    // ---------- history ----------
-    val history = mutableStateListOf<HistoryItem>().apply { addAll(store.loadHistory()) }
-
-    private fun addHistory(src: String, out: String, from: Lang) {
-        if (src.isBlank() || src == UNHEARD || out.isBlank()) return
-        val i = history.indexOfFirst { it.src == src && it.from == from }
-        val fav = if (i >= 0) history[i].fav else false
-        if (i >= 0) history.removeAt(i)
-        history.add(0, HistoryItem(src, out, from, System.currentTimeMillis(), fav))
-        store.saveHistory(history)
-    }
-
-    /** The live turn was heard again: its history entry gets the exact words (and the corrected translation). */
-    private fun replaceHistory(oldSrc: String, oldOut: String, src: String, out: String, from: Lang) {
-        val i = history.indexOfFirst { it.src == oldSrc && it.out == oldOut && it.from == from }
-        if (i >= 0) history.removeAt(i)
-        addHistory(src, out, from) // saves
-    }
-
-    fun isFav(src: String, out: String) = history.any { it.src == src && it.out == out && it.fav }
-
-    fun toggleFav(src: String, out: String, from: Lang) {
-        if (history.none { it.src == src && it.out == out }) addHistory(src, out, from)
-        val i = history.indexOfFirst { it.src == src && it.out == out }
-        if (i < 0) return
-        history[i] = history[i].copy(fav = !history[i].fav)
-        store.saveHistory(history)
-        say(if (history[i].fav) "انحفظت بالمحفوظات" else "انشالت من المحفوظات")
-    }
-
-    fun clearHistory() { history.removeAll { !it.fav }; store.saveHistory(history); say("انمسح السجل (المحفوظات بقت)") }
-
     // ---------- settings ----------
     var autoSpeak by mutableStateOf(store.autoSpeak); private set
     var loud by mutableStateOf(store.loud); private set
@@ -919,13 +850,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var hasKey by mutableStateOf(store.geminiKey != null); private set
     var maleVoice by mutableStateOf(store.maleVoice); private set
     var voiceTesting by mutableStateOf(false); private set
-    var prefetch by mutableStateOf<Pair<Int, Int>?>(null); private set
-    private val phraseTexts = PHRASES.flatMap { it.items }.map { it.fa }.distinct()
-    var phrasesCached by mutableStateOf(0); private set
-    val phraseCount get() = phraseTexts.size
-    private fun countCached() { phrasesCached = phraseTexts.count { speaker.hasAiVoice(it, Lang.FA) } }
 
-    fun changeMaleVoice(v: Boolean) { maleVoice = v; store.maleVoice = v; countCached() }
+    fun changeMaleVoice(v: Boolean) { maleVoice = v; store.maleVoice = v; prep.countCached() }
 
     fun saveKey(k: String) {
         store.geminiKey = k.ifBlank { null }
@@ -989,99 +915,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Saves the AI voice of every ready-made phrase, so they all play without internet in Iran. */
-    fun prefetchPhrases() {
-        if (prefetch != null) return
-        if (!hasKey) { say("أضف مفتاح Gemini أولاً"); return }
-        viewModelScope.launch {
-            val todo = phraseTexts.filterNot { speaker.hasAiVoice(it, Lang.FA) }
-            var failures = 0
-            for ((i, t) in todo.withIndex()) {
-                prefetch = i to todo.size
-                var f = speaker.aiFile(t, Lang.FA)
-                // a refused voice model rests a minute (GeminiVoice), so wait it out once before trying again
-                if (f == null && (speaker.lastAiError as? GeminiVoice.QuotaException)?.credit == false) { delay(61_000); f = speaker.aiFile(t, Lang.FA) }
-                failures = if (f == null) failures + 1 else 0
-                val e = speaker.lastAiError
-                // Without a VPN in Iran every phrase waited out its own timeout: stop and say why instead.
-                if (f == null && (e is GeminiVoice.KeyException || e is GeminiVoice.LocationException || e?.isNoConnection() == true ||
-                        failures >= 3 || !getApplication<Application>().isOnline())
-                ) { say(aiErrorText()); break }
-                countCached()
-            }
-            prefetch = null
-            countCached()
-            if (phrasesCached == phraseCount) say("كل أصوات العبارات محفوظة ✓ تشتغل بدون إنترنت")
-        }
-    }
-
-    var offlineReady by mutableStateOf(false); private set
-    var offlineDownloading by mutableStateOf(false); private set
-    fun refreshOffline() { viewModelScope.launch { offlineReady = translator.offlineReady() } }
-    fun downloadOffline() {
-        if (offlineDownloading) return
-        offlineDownloading = true
-        viewModelScope.launch {
-            try { translator.downloadOffline(); offlineReady = true; say("حزمة الترجمة بدون إنترنت جاهزة ✓") }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { say("ما گدرت أنزّل الحزمة، تأكد من الإنترنت") }
-            finally { offlineDownloading = false }
-        }
-    }
-
     // ---------- crash report from the last run ----------
     var crashReport by mutableStateOf(CrashLog.read(app)); private set
     fun closeCrash() { CrashLog.clear(getApplication()); crashReport = null }
 
-    // ---------- updates & what's new ----------
-    val changelog: List<ChangeEntry> = Updater.changelog(app)
-    var showNews by mutableStateOf(false)
-    fun closeNews() { showNews = false; store.lastSeenVersion = version }
     var showSettings by mutableStateOf(false)
-    var update by mutableStateOf<Updater.Release?>(null); private set
-    var showUpdate by mutableStateOf(false)
-    var checking by mutableStateOf(false); private set
-    var downloadProgress by mutableStateOf<Float?>(null); private set
-
-    fun checkUpdate(manual: Boolean) {
-        if (checking) return
-        checking = true
-        viewModelScope.launch {
-            try {
-                val r = Updater.latest()
-                if (r != null && Updater.isNewer(r.version, version)) {
-                    update = r
-                    if (manual) showUpdate = true
-                } else if (manual) say("عندك آخر إصدار ($version) ✓")
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { if (manual) say("ما گدرت أتحقق من التحديث، تأكد من الإنترنت") }
-            finally { checking = false }
-        }
-    }
-
-    fun installUpdate() {
-        val r = update ?: return
-        if (downloadProgress != null) return
-        downloadProgress = 0f
-        viewModelScope.launch {
-            try {
-                val f = Updater.download(getApplication(), r) { p -> downloadProgress = p }
-                if (!Updater.install(getApplication(), f)) say("اسمح بتثبيت التحديثات من هذا التطبيق، وبعدين اضغط «نزّل وثبّت» مرة ثانية")
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { say("فشل تنزيل التحديث، حاول مرة ثانية") }
-            finally { downloadProgress = null }
-        }
-    }
 
     init {
         Iraqi.mine = Iraqi.parse(store.myWords)
         GeminiLink.onChange = linkListener
         GeminiLink.start(app) { store.geminiKey }
-        if (store.lastSeenVersion != version) showNews = true // marked seen when the window is closed
-        refreshOffline()
-        countCached()
+        prep.refreshOffline()
+        prep.countCached()
         checkKeyTier()
-        viewModelScope.launch { delay(1500); checkUpdate(false) }
+        viewModelScope.launch { delay(1500); updates.checkUpdate(false) }
     }
 
     fun stopAll() { stopLive(); listener.cancel(); recJob?.cancel(); recorder?.stop(); listeningOwner = null; hearingOwner = null; micLevel = 0f; stopSpeaking() }

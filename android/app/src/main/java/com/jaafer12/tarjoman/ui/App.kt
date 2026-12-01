@@ -124,8 +124,8 @@ fun App(vm: AppViewModel) {
         containerColor = MaterialTheme.colorScheme.background,
     ) { pad ->
         Column(Modifier.padding(pad).consumeWindowInsets(pad).imePadding().fillMaxSize()) {
-            val up = vm.update
-            if (up != null && !bannerClosed) UpdateBanner(up.version, up.notes.firstOrNull(), onOpen = { vm.showUpdate = true }, onClose = { bannerClosed = true })
+            val up = vm.updates.update
+            if (up != null && !bannerClosed) UpdateBanner(up.version, up.notes.firstOrNull(), onOpen = { vm.updates.showUpdate = true }, onClose = { bannerClosed = true })
             Box(Modifier.weight(1f)) {
                 when (tab) {
                     0 -> TranslateScreen(vm, withMic)
@@ -138,11 +138,11 @@ fun App(vm: AppViewModel) {
     }
 
     vm.show?.let { ShowDialog(it, vm) }
-    if (vm.showNews) NewsDialog(vm)
+    if (vm.updates.showNews) NewsDialog(vm)
     if (vm.showSettings) SettingsDialog(vm)
-    if (vm.showUpdate) UpdateDialog(vm)
+    if (vm.updates.showUpdate) UpdateDialog(vm)
     if (vm.note != null) NoteDialog(vm, withMic)
-    vm.crashReport?.let { report -> if (!vm.showNews) CrashDialog(report, vm) }
+    vm.crashReport?.let { report -> if (!vm.updates.showNews) CrashDialog(report, vm) }
 }
 
 @Composable
@@ -161,19 +161,19 @@ private fun TopBar(vm: AppViewModel) {
                     Text(
                         "v" + vm.version, fontSize = 12.sp, color = Color.White.copy(alpha = .8f),
                         style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Ltr),
-                        modifier = Modifier.clickable { vm.showNews = true },
+                        modifier = Modifier.clickable { vm.updates.showNews = true },
                     )
                     Spacer(Modifier.width(8.dp))
                     GeminiIndicator(vm)
                 }
             }
             Box {
-                IconButton(onClick = { if (vm.update != null) vm.showUpdate = true else vm.checkUpdate(true) }) {
+                IconButton(onClick = { if (vm.updates.update != null) vm.updates.showUpdate = true else vm.updates.checkUpdate(true) }) {
                     Icon(Ic.Update, "تحقق من التحديث", tint = Color.White)
                 }
-                if (vm.update != null) Box(Modifier.padding(10.dp).size(10.dp).clip(CircleShape).background(Saffron).align(Alignment.TopStart))
+                if (vm.updates.update != null) Box(Modifier.padding(10.dp).size(10.dp).clip(CircleShape).background(Saffron).align(Alignment.TopStart))
             }
-            IconButton(onClick = { vm.refreshOffline(); vm.showSettings = true }) { Icon(Ic.Settings, "الإعدادات", tint = Color.White) }
+            IconButton(onClick = { vm.prep.refreshOffline(); vm.showSettings = true }) { Icon(Ic.Settings, "الإعدادات", tint = Color.White) }
         }
     }
 }

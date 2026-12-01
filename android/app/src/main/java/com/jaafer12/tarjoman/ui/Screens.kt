@@ -184,8 +184,8 @@ fun TranslateScreen(vm: AppViewModel, withMic: WithMic) {
                         SmallAction(Ic.Send, "صوت لواتساب", ready && vm.hasKey, Modifier.weight(1f)) { vm.noteFromOutput() }
                         SmallAction(
                             Ic.Star, "حفظ", ready, Modifier.weight(1f),
-                            tint = if (ready && vm.isFav(vm.input.trim(), vm.output)) Saffron else null,
-                        ) { vm.toggleFav(vm.input.trim(), vm.output, vm.from) }
+                            tint = if (ready && vm.history.isFav(vm.input.trim(), vm.output)) Saffron else null,
+                        ) { vm.history.toggleFav(vm.input.trim(), vm.output, vm.from) }
                     }
                 }
             }
@@ -491,7 +491,7 @@ fun HistoryScreen(vm: AppViewModel) {
     val c = MaterialTheme.colorScheme
     var favOnly by rememberSaveable { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
-    val list = vm.history.filter { !favOnly || it.fav }
+    val list = vm.history.items.filter { !favOnly || it.fav }
     val fmt = remember { SimpleDateFormat("d MMM · h:mm a", Locale.forLanguageTag("ar-IQ")) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
@@ -499,7 +499,7 @@ fun HistoryScreen(vm: AppViewModel) {
                 Pill("الكل", !favOnly) { favOnly = false }
                 Pill("المحفوظة", favOnly) { favOnly = true }
                 Spacer(Modifier.weight(1f))
-                if (!favOnly && vm.history.isNotEmpty()) TextButton(onClick = { confirm = true }) { Text("مسح السجل", color = c.error) }
+                if (!favOnly && vm.history.items.isNotEmpty()) TextButton(onClick = { confirm = true }) { Text("مسح السجل", color = c.error) }
             }
         }
         if (list.isEmpty()) item {
@@ -520,7 +520,7 @@ fun HistoryScreen(vm: AppViewModel) {
                         Text(h.out, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Text("${h.from.label} ← ${h.from.other.label} · ${fmt.format(Date(h.ts))}", fontSize = 11.sp, color = c.onSurfaceVariant)
                     }
-                    IconButton(onClick = { vm.toggleFav(h.src, h.out, h.from) }) {
+                    IconButton(onClick = { vm.history.toggleFav(h.src, h.out, h.from) }) {
                         Icon(Ic.Star, "حفظ", tint = if (h.fav) Saffron else c.onSurfaceVariant.copy(alpha = .35f))
                     }
                 }
@@ -531,7 +531,7 @@ fun HistoryScreen(vm: AppViewModel) {
         onDismissRequest = { confirm = false },
         title = { Text("مسح السجل؟") },
         text = { Text("تنمسح كل الترجمات عدا المحفوظة بالنجمة. ما تگدر ترجعها.") },
-        confirmButton = { TextButton(onClick = { vm.clearHistory(); confirm = false }) { Text("إي، امسح", color = c.error) } },
+        confirmButton = { TextButton(onClick = { vm.history.clear(); confirm = false }) { Text("إي، امسح", color = c.error) } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("لا") } },
     )
 }
