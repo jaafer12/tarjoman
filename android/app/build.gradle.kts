@@ -68,6 +68,7 @@ base.archivesName = "Tarjoman-$appVersionName"
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // the real JSON classes: Android's are empty stubs in unit tests
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
@@ -82,4 +83,13 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.material3)
+}
+
+// Translation eval (TranslationEval): skipped unless a file of FREE test keys is given, never the paid key:
+//   gradlew testDebugUnitTest --tests "*TranslationEval*" -PevalKeysFile=C:/path/outside/the/repo/keys.txt
+tasks.withType<Test>().configureEach {
+    providers.gradleProperty("evalKeysFile").orNull?.let {
+        systemProperty("tarjoman.evalKeysFile", it)
+        outputs.upToDateWhen { false }
+    }
 }

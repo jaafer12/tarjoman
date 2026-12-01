@@ -41,13 +41,17 @@ class Translator(private val ctx: Context, private val store: Store) {
             store.memo(from, "g3|$t")?.let { if (context.isEmpty()) return Result(it, "Gemini ذكي") }
             attempt { GeminiSmart.translate(t, from, key, context, store.names) }?.let { store.putMemo(from, "g3|$t", it); return Result(it, "Gemini ذكي") }
         }
-        store.memo(from, t)?.let { return Result(it, "محفوظة") }
+        // The plain translators know only standard Arabic: Iraqi words go to them in standard form.
+        // "s2|": answers saved before 2.8.2 were made from the raw Iraqi words, so they are not reused.
+        val plain = if (from == Lang.AR) IraqiStandard.convert(t) else t
+        // A saved answer came from Google or MyMemory, not Gemini: say so, it is word by word.
+        store.memo(from, "s2|$t")?.let { return Result(it, "Google (محفوظة)") }
         val online = ctx.isOnline()
         if (online) {
-            attempt { google(t, from) }?.let { store.putMemo(from, t, it); return Result(it, "Google") }
-            attempt { myMemory(t, from) }?.let { store.putMemo(from, t, it); return Result(it, "MyMemory") }
+            attempt { googleTranslate(plain, from) }?.let { store.putMemo(from, "s2|$t", it); return Result(it, "Google") }
+            attempt { myMemory(plain, from) }?.let { store.putMemo(from, "s2|$t", it); return Result(it, "MyMemory") }
         }
-        attempt { client(from).translate(t).await() }?.let { return Result(it, "بدون إنترنت") }
+        attempt { client(from).translate(plain).await() }?.let { return Result(it, "بدون إنترنت") }
         throw Failed(offline = !online)
     }
 
@@ -57,12 +61,6 @@ class Translator(private val ctx: Context, private val store: Store) {
         throw e
     } catch (_: Exception) {
         null
-    }
-
-    private suspend fun google(t: String, from: Lang): String {
-        val url = "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl=${from.code}&tl=${from.other.code}&q=${enc(t)}"
-        val arr = JSONArray(String(httpGet(url, timeoutMs = 6000))).getJSONArray(0)
-        return buildString { for (i in 0 until arr.length()) append(arr.getJSONArray(i).optString(0)) }
     }
 
     private suspend fun myMemory(t: String, from: Lang): String {
@@ -83,4 +81,11 @@ class Translator(private val ctx: Context, private val store: Store) {
         client(Lang.AR).downloadModelIfNeeded(cond).await()
         client(Lang.FA).downloadModelIfNeeded(cond).await()
     }
+}
+
+/** Google's free translator (no key). Top level so the translation eval tests the same request. */
+suspend fun googleTranslate(t: String, from: Lang): String {
+    val url = "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl=${from.code}&tl=${from.other.code}&q=${enc(t)}"
+    val arr = JSONArray(String(httpGet(url, timeoutMs = 6000))).getJSONArray(0)
+    return buildString { for (i in 0 until arr.length()) append(arr.getJSONArray(i).optString(0)) }
 }
