@@ -159,7 +159,7 @@ object GeminiSmart {
      */
     suspend fun check(
         said: String, live: String, from: Lang, key: String, names: List<String> = emptyList(),
-        context: List<Turn> = emptyList(), scene: String = "",
+        context: List<Turn> = emptyList(), scene: String = "", asked: Boolean = false,
     ): String? {
         val target = if (from == Lang.AR) "natural everyday Tehran Persian" else "clear Iraqi Arabic"
         val prompt = "A live voice interpreter translated a sentence. Check it." + sceneText(scene) + contextText(context) + "\n" +
@@ -175,7 +175,8 @@ object GeminiSmart {
         val body = JSONObject()
             .put("contents", JSONArray().put(parts(JSONObject().put("text", prompt)).put("role", "user")))
             .put("generationConfig", JSONObject().put("temperature", 0).put("responseMimeType", "application/json").put("responseSchema", schema))
-        val o = JSONObject(post(MODELS[0], body, key, timeoutMs = 10000))
+        // asked by the user (a message's "fix the translation"): worth waiting for the second model if the first is busy
+        val o = JSONObject(if (asked) call(body, key, timeoutMs = 12000) else post(MODELS[0], body, key, timeoutMs = 10000))
         return if (o.optBoolean("ok", true)) null else o.optString("fixed").trim().ifEmpty { null }
     }
 

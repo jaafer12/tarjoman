@@ -27,7 +27,8 @@ fun geminiErrorText(e: Throwable?): String = when (e) {
     is GeminiVoice.QuotaException -> if (e.credit) NO_CREDIT else "خلصت الحصة المجانية هسه، جرّب بعد شوية"
     is GeminiVoice.LocationException -> GEMINI_LOCATION
     is GeminiVoice.NotFreeException -> "حساب Google لهذا المفتاح ما يسمح بالصوت المجاني. سوّ مفتاح من حساب Google ثاني"
-    else -> NO_GEMINI
+    // Google answered "busy" (503 "high demand" was seen for hours on every model): the network is fine, no VPN needed
+    else -> if (e?.message?.matches(Regex("HTTP 5\\d\\d")) == true) "Gemini زحمة هسه من جهة Google، جرّب بعد دقيقة" else NO_GEMINI
 }
 
 /** What the Gemini indicator means: said when the user taps it, or when it changes while the app is used. */

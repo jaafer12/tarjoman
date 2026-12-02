@@ -1055,7 +1055,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Gemini checks a message's translation against what was said (with the chat as context) and fixes it if wrong. */
     fun fixTranslation(m: ChatMessage) = rework(m) { key ->
         val ctx = chats.current?.messages.orEmpty().filter { it.ts < m.ts && it.heard != UNHEARD }.takeLast(6).map { Turn(it.from, it.heard, it.translation) }
-        val fixed = GeminiSmart.check(m.heard, m.translation, m.from, key, chatNames(), ctx, scene())
+        val fixed = GeminiSmart.check(m.heard, m.translation, m.from, key, chatNames(), ctx, scene(), asked = true)
         if (fixed == null) say("الترجمة صحيحة ✓")
         fixed
     }
@@ -1071,7 +1071,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         reworking = m.ts
         viewModelScope.launch {
             try {
-                val t = work(key)?.trim()?.trim('"', '«', '»')
+                // Google's "busy" (503) comes and goes within seconds: one quiet retry before telling the user
+                val t = (try { work(key) } catch (e: java.io.IOException) {
+                    if (e.message?.startsWith("HTTP 5") != true) throw e
+                    delay(2000); work(key)
+                })?.trim()?.trim('"', '«', '»')
                 if (!t.isNullOrBlank() && t != m.translation) {
                     chats.replace(m.from, m.heard, m.translation, m.heard, t)
                     history.replace(m.heard, m.translation, m.heard, t, m.from)
@@ -1080,6 +1084,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                android.util.Log.w("Tarjoman", "rework failed: $e")
                 say(geminiErrorText(e))
             } finally {
                 reworking = null
