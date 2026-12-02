@@ -114,12 +114,12 @@ fun App(vm: AppViewModel) {
     }
 
     Scaffold(
-        topBar = { TopBar(vm, onQuick = { vm.stopAll(); tab = 3 }) },
+        topBar = { TopBar(vm) },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                listOf("المحادثات" to Ic.Chat, "عبارات" to Ic.Book, "المحفوظة" to Ic.Star).forEachIndexed { i, (label, icon) ->
+                listOf("المحادثات" to Ic.Chat, "ترجمة" to Ic.Translate, "عبارات" to Ic.Book, "المحفوظة" to Ic.Star).forEachIndexed { i, (label, icon) ->
                     NavigationBarItem(
-                        selected = tab == i || (i == 0 && tab == 3),
+                        selected = tab == i,
                         onClick = { if (tab != i) { vm.stopAll(); tab = i } },
                         icon = { Icon(icon, null) },
                         label = { Text(label, fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal) },
@@ -141,9 +141,9 @@ fun App(vm: AppViewModel) {
             Box(Modifier.weight(1f)) {
                 when (tab) {
                     0 -> ChatListScreen(vm)
-                    1 -> PhrasesScreen(vm)
-                    2 -> HistoryScreen(vm, startFav = true)
-                    else -> { androidx.activity.compose.BackHandler { tab = 0 }; TranslateScreen(vm, withMic) }
+                    1 -> TranslateScreen(vm, withMic)
+                    2 -> PhrasesScreen(vm)
+                    else -> HistoryScreen(vm, startFav = true)
                 }
             }
         }
@@ -164,7 +164,7 @@ private fun Dialogs(vm: AppViewModel, withMic: WithMic) {
 }
 
 @Composable
-private fun TopBar(vm: AppViewModel, onQuick: () -> Unit) {
+private fun TopBar(vm: AppViewModel) {
     val bar = if (MaterialTheme.colorScheme.background.luminance() > 0.5f) Firuzeh else MaterialTheme.colorScheme.surface
     Surface(color = bar, contentColor = Color.White) {
         Row(
@@ -190,7 +190,6 @@ private fun TopBar(vm: AppViewModel, onQuick: () -> Unit) {
                 IconButton(onClick = { menu = true }) { Icon(Ic.Menu, "القائمة", tint = Color.White) }
                 if (vm.updates.update != null) Box(Modifier.padding(10.dp).size(10.dp).clip(CircleShape).background(Saffron).align(Alignment.TopStart))
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text("ترجمة سريعة (نص أو صوت)") }, leadingIcon = { Icon(Ic.Translate, null) }, onClick = { menu = false; onQuick() })
                     DropdownMenuItem(text = { Text("استهلاكي اليوم") }, leadingIcon = { Icon(Ic.Meter, null) }, onClick = { menu = false; vm.showUsage = true })
                     DropdownMenuItem(
                         text = { Text(if (vm.updates.update != null) "تحديث جديد ${vm.updates.update!!.version}" else "تحقق من التحديث") },
