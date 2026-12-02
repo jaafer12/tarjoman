@@ -72,6 +72,7 @@ import com.jaafer12.tarjoman.ChatMessage
 import com.jaafer12.tarjoman.GeminiLink
 import com.jaafer12.tarjoman.Lang
 import com.jaafer12.tarjoman.LiveInterpreter
+import com.jaafer12.tarjoman.PersianMoney
 import com.jaafer12.tarjoman.Topic
 import com.jaafer12.tarjoman.UNHEARD
 import com.jaafer12.tarjoman.normalize
@@ -529,6 +530,11 @@ private fun Bubble(vm: AppViewModel, chat: Chat, m: ChatMessage, draft: Boolean 
                         color = (if (mine) c.onSurface else if (isDark(c)) Color(0xFFFFE2B0) else Color(0xFF3D2800)).copy(alpha = if (draft) .5f else 1f),
                     )
                     else Dots()
+                    if (!draft) {
+                        // the Persian side: what the traveller says translated, or what the Iranian said
+                        if (mine) Saying(vm, m.translation)
+                        MoneyChips(if (mine) m.translation else m.heard)
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
                         if (draft) Text("يترجم…", fontSize = 11.sp, color = c.onSurfaceVariant)
                         else {
@@ -550,6 +556,38 @@ private fun Bubble(vm: AppViewModel, chat: Chat, m: ChatMessage, draft: Boolean 
                 val fav = vm.history.isFav(m.heard, m.translation)
                 DropdownMenuItem(text = { Text(if (fav) "شيل من المحفوظة" else "حفظ") }, leadingIcon = { Icon(Ic.Star, null, tint = if (fav) Saffron else c.onSurfaceVariant) }, onClick = { menu = false; vm.history.toggleFav(m.heard, m.translation, m.from) })
                 DropdownMenuItem(text = { Text("تصحيح: اكتبها من جديد") }, leadingIcon = { Icon(Ic.Keyboard, null) }, onClick = { menu = false; onFix() })
+            }
+        }
+    }
+}
+
+/** How to say a Persian translation in Arabic letters, so the traveller can say it himself. */
+@Composable
+fun Saying(vm: AppViewModel, fa: String, fontSize: Int = 15) {
+    // a short wait: while typing, the translation changes many times and only the one that stays is asked about
+    LaunchedEffect(fa) { kotlinx.coroutines.delay(700); vm.askSaying(fa) }
+    if (!vm.showSaying) return
+    val s = vm.sayings[fa.trim()] ?: return
+    val c = MaterialTheme.colorScheme
+    Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.Top) {
+        Text("تُلفظ: ", fontSize = 12.sp, color = c.primary, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 2.dp))
+        Text(s, fontSize = fontSize.sp, lineHeight = (fontSize * 1.6).sp, color = c.onSurfaceVariant)
+    }
+}
+
+/** Prices in a Persian sentence as figures, with toman and rial told apart: what confuses visitors most. */
+@Composable
+fun MoneyChips(fa: String) {
+    val amounts = remember(fa) { PersianMoney.find(fa).take(3) }
+    if (amounts.isEmpty()) return
+    val c = MaterialTheme.colorScheme
+    Column(Modifier.padding(top = 5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        amounts.forEach { a ->
+            Surface(shape = RoundedCornerShape(10.dp), color = if (isDark(c)) Color(0xFF1E3A2A) else Color(0xFFE3F4EA)) {
+                Text(
+                    "💰 " + PersianMoney.describe(a), Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (isDark(c)) Color(0xFFB8E8C8) else Color(0xFF14532D),
+                )
             }
         }
     }

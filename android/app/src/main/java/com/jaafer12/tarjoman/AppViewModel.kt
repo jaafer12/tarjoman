@@ -859,6 +859,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun changeLiveCheck(v: Boolean) { liveCheck = v; store.liveCheck = v; if (!v) verifyJob?.cancel() }
     fun changeLiveVoice(v: Boolean) { liveVoice = v; store.liveVoice = v; if (!v) stopLive() }
     fun changeQuickReplies(v: Boolean) { quickReplies = v; store.quickReplies = v; if (!v) dismissReplies() }
+    var showSaying by mutableStateOf(store.showSaying); private set
+    fun changeShowSaying(v: Boolean) { showSaying = v; store.showSaying = v }
+
+    /** How to say a Persian sentence in Arabic letters, filled in as Gemini answers (see [GeminiSmart.pronounce]). */
+    val sayings = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    private val sayingAsked = mutableSetOf<String>()
+
+    /** Asked by each Persian translation on screen; answers once per sentence and remembers it on the phone. */
+    fun askSaying(fa: String) {
+        val t = fa.trim()
+        if (!showSaying || t.isEmpty() || t in sayings || t in sayingAsked) return
+        store.memo(Lang.FA, "pr1|$t")?.let { sayings[t] = it; return }
+        val key = store.geminiKey ?: return
+        if (!GeminiLink.usable) return
+        sayingAsked += t
+        viewModelScope.launch {
+            val s = runCatching { GeminiSmart.pronounce(t, key) }.getOrNull()
+            if (!s.isNullOrBlank()) { sayings[t] = s; store.putMemo(Lang.FA, "pr1|$t", s) }
+            else sayingAsked -= t // try again when it is shown next time
+        }
+    }
+
+    /** A mic asked for from outside the app (home-screen widget, quick-settings tile), waiting for the screen. */
+    var quickMic by mutableStateOf<Lang?>(null)
+
+    /** Opens a chat (the one in use if it is recent, otherwise a new one) and starts listening in [lang]. */
+    fun startQuickMic(lang: Lang) {
+        quickMic = null
+        val c = chats.current
+        if (c == null || System.currentTimeMillis() - c.updated > 30 * 60_000L) {
+            if (c != null) leaveChat()
+            newChat(Topic.NONE, "")
+        } else stopAll()
+        convMic(lang)
+    }
+
     var cuesOn by mutableStateOf(store.cues); private set
     fun changeCues(v: Boolean) { cuesOn = v; store.cues = v; if (v) cues.listening() } // let the user hear it
     val names: String get() = store.names.joinToString("\n")

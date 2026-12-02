@@ -239,6 +239,25 @@ object GeminiSmart {
             .filter { it.ar.isNotEmpty() && it.fa.isNotEmpty() }
     }
 
+    /**
+     * How an Iraqi who reads Arabic but knows no Persian says a Persian sentence himself: the spoken Tehran form
+     * in Arabic letters, with the vowel marks that written Persian leaves out (می‌خوام → ميخام).
+     */
+    suspend fun pronounce(fa: String, key: String): String {
+        val prompt = "Write how to pronounce this Persian sentence for an Iraqi who reads Arabic letters but knows no Persian.\n" +
+            "Write it in Arabic letters exactly as it is spoken in Tehran (spoken forms: می‌خوام → ميخام، نان → نون، خواهش → خاهِش; " +
+            "a silent و after خ is left out). Keep the letters پ چ گ ژ. Put vowel marks (فتحة، كسرة، ضمة، سكون) wherever a reader could " +
+            "say a word wrongly, and mark the ezafe linking words with a kasra. Keep the words and their order; never translate, " +
+            "never explain, never use Latin letters.\nSentence: $fa"
+        val schema = JSONObject().put("type", "OBJECT")
+            .put("properties", JSONObject().put("say", JSONObject().put("type", "STRING")))
+            .put("required", JSONArray().put("say"))
+        val body = JSONObject()
+            .put("contents", JSONArray().put(parts(JSONObject().put("text", prompt)).put("role", "user")))
+            .put("generationConfig", JSONObject().put("temperature", 0).put("responseMimeType", "application/json").put("responseSchema", schema))
+        return JSONObject(post(MODELS[0], body, key, timeoutMs = 10000)).optString("say").trim()
+    }
+
     private fun parts(p: JSONObject) = JSONObject().put("parts", JSONArray().put(p))
 
     private suspend fun call(body: JSONObject, key: String, timeoutMs: Int = 15000): String {

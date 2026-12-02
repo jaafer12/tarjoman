@@ -31,6 +31,8 @@ class Store(ctx: Context) {
     var cues: Boolean get() = bool("cues", true); set(v) = put("cues", v)
     /** After the other person speaks, suggest three short replies to tap. */
     var quickReplies: Boolean get() = bool("quickReplies", true); set(v) = put("quickReplies", v)
+    /** Under each Persian translation, how to say it in Arabic letters (one small Gemini request each). */
+    var showSaying: Boolean get() = bool("showSaying", true); set(v) = put("showSaying", v)
     /** Names the interpreter should keep as names (the user's name, hotel, companions, places). */
     var names: List<String>
         get() = (p.getString("names", "") ?: "").split('\n', '،', ',').map { it.trim() }.filter { it.isNotEmpty() }

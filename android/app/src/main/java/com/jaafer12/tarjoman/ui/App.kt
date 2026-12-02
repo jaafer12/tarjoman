@@ -96,6 +96,13 @@ fun App(vm: AppViewModel) {
         }
     }
 
+    // opened from the widget or the quick-settings tile: straight to a listening mic
+    LaunchedEffect(vm.quickMic) {
+        val lang = vm.quickMic ?: return@LaunchedEffect
+        vm.quickMic = null
+        withMic { vm.startQuickMic(lang) }
+    }
+
     var bannerClosed by rememberSaveable { mutableStateOf(false) }
 
     // The screen stays on while the app listens, translates or shows big text. In hands-free mode the phone

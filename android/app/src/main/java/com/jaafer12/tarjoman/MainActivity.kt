@@ -30,8 +30,14 @@ class MainActivity : ComponentActivity() {
         handleShare(intent)
     }
 
+    /** The widget or the quick-settings tile: the screen starts the mic once it has the permission. */
+    private fun handleQuickMic(intent: Intent?) {
+        QuickMic.langOf(intent)?.let { vm.quickMic = it; intent?.action = null }
+    }
+
     /** A voice message shared from WhatsApp (or any app): hear and translate it. */
     private fun handleShare(intent: Intent?) {
+        handleQuickMic(intent)
         if (intent?.action != Intent.ACTION_SEND) return
         val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) ?: return
         vm.openSharedAudio(uri, intent.type)

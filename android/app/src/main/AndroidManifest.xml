@@ -42,6 +42,30 @@
             </intent-filter>
         </activity>
 
+        <!-- home-screen widget and quick-settings tile: open the app straight onto a listening mic -->
+        <receiver
+            android:name=".MicWidget"
+            android:exported="false"
+            android:label="ترجمان: المايك">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/mic_widget" />
+        </receiver>
+
+        <service
+            android:name=".MicTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_mic"
+            android:label="ترجمان: احچي"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

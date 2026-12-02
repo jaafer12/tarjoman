@@ -356,6 +356,7 @@ private fun AiVoiceSection(vm: AppViewModel) {
     SwitchRow("تأكيد تلقائي للترجمة الفورية", "بعد كل جملة، الموديل الدقيق يعيد يسمعها. إذا لگى غلط بالمعنى أو اسم أو رقم، يقرا التصحيح", vm.liveCheck, vm::changeLiveCheck)
     SwitchRow("صفرة واهتزاز بالمحادثة بدون أزرار", "الهاتف على الطاولة وما أحد يباوع عليه: صفرة واهتزاز لما يبدأ يسمع، وصفرتين لما يوقف", vm.cuesOn, vm::changeCues)
     SwitchRow("ردود سريعة مقترحة", "بعد ما الإيراني يحچي، تطلع ٣ ردود تضغط عليها", vm.quickReplies, vm::changeQuickReplies)
+    SwitchRow("لفظ الفارسي بالحروف العربية", "تحت كل ترجمة فارسية تطلع طريقة لفظها، حتى تگدر تگولها بصوتك", vm.showSaying, vm::changeShowSaying)
     SwitchRow("ترجمة ذكية تفهم المعنى", "تفهم اللهجة العراقية وتترجم مثل مترجم حقيقي، مو كلمة بكلمة", vm.smart, vm::changeSmart)
     SwitchRow("التقاط ذكي للصوت", "Gemini يسمع كلامك نفسه: أدق بكثير ويا اللهجة العراقية. يوقف لحاله لمن تسكت", vm.smartHearing, vm::changeSmartHearing)
     var names by remember { mutableStateOf(vm.names) }

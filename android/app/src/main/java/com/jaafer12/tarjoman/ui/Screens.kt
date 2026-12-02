@@ -165,6 +165,10 @@ fun TranslateScreen(vm: AppViewModel, withMic: WithMic) {
                         )
                     }
                     val ready = vm.output.isNotEmpty() && err == null && !vm.provisional
+                    if (ready) {
+                        if (vm.from == Lang.AR) Saying(vm, vm.output, fontSize = 17)
+                        MoneyChips(if (vm.from == Lang.AR) vm.output else vm.input)
+                    }
                     Button(
                         onClick = { if (speaking) vm.stopSpeaking() else vm.speak(vm.output, vm.from.other) },
                         enabled = ready,
