@@ -3,6 +3,7 @@ package com.jaafer12.tarjoman.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,7 +61,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
@@ -73,9 +77,9 @@ import com.jaafer12.tarjoman.GeminiLink
 import com.jaafer12.tarjoman.Lang
 import com.jaafer12.tarjoman.LiveInterpreter
 import com.jaafer12.tarjoman.PersianMoney
+import com.jaafer12.tarjoman.TextMatch
 import com.jaafer12.tarjoman.Topic
 import com.jaafer12.tarjoman.UNHEARD
-import com.jaafer12.tarjoman.normalize
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -143,16 +147,16 @@ fun ChatListScreen(vm: AppViewModel) {
     var newChat by rememberSaveable { mutableStateOf(false) }
     var toDelete by remember { mutableStateOf<Chat?>(null) }
     val all = vm.chats.chats
-    val n = normalize(q)
-    val list = all.filter { ch ->
-        (filter.isEmpty() || ch.topic.code == filter) &&
-            (n.isEmpty() || normalize(ch.title).contains(n) || ch.messages.any { normalize(it.heard).contains(n) || normalize(it.translation).contains(n) })
-    }
+    val query = TextMatch.query(q)
+    val inTopic = all.filter { filter.isEmpty() || it.topic.code == filter }
+    // searching: chats by their name, and every message that has the words, newest first
+    val list = if (query.isEmpty()) inTopic else inTopic.filter { TextMatch.find(it.title, query) != null || TextMatch.find(it.other, query) != null }
+    val hits = if (query.length < 2) emptyList() else searchMessages(inTopic, query)
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
             item {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (all.size > 3 || q.isNotEmpty()) {
+                    if (all.isNotEmpty()) {
                         Surface(shape = RoundedCornerShape(50), color = c.surface, shadowElevation = 1.dp) {
                             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Ic.Search, null, tint = c.onSurfaceVariant)
@@ -161,7 +165,7 @@ fun ChatListScreen(vm: AppViewModel) {
                                     q, { q = it }, singleLine = true,
                                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = c.onSurface), cursorBrush = SolidColor(c.primary),
                                     modifier = Modifier.weight(1f).padding(vertical = 12.dp),
-                                    decorationBox = { inner -> Box { if (q.isEmpty()) Text("دوّر بالمحادثات…", color = c.onSurfaceVariant); inner() } },
+                                    decorationBox = { inner -> Box { if (q.isEmpty()) Text("دوّر بالرسائل… مثلاً: فندق", color = c.onSurfaceVariant); inner() } },
                                 )
                                 if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Ic.Close, "مسح") }
                             }
@@ -175,9 +179,10 @@ fun ChatListScreen(vm: AppViewModel) {
                 }
             }
             if (all.isEmpty()) item { EmptyChats { newChat = true } }
-            else if (list.isEmpty()) item {
-                Text("ما لگيت محادثة بهذا.", color = c.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center)
+            else if (list.isEmpty() && hits.isEmpty()) item {
+                Text(if (query.length == 1) "اكتب حرفين أو أكثر" else "ما لگيت شي بهذا.", color = c.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center)
             }
+            if (query.isNotEmpty() && list.isNotEmpty()) item { SearchHeader("المحادثات") }
             items(list, key = { it.id }) { ch ->
                 Row(
                     Modifier.fillMaxWidth()
@@ -205,7 +210,11 @@ fun ChatListScreen(vm: AppViewModel) {
                     }
                 }
             }
-            if (all.isNotEmpty()) item {
+            if (hits.isNotEmpty()) {
+                item { SearchHeader("الرسائل · ${hits.size}${if (hits.size >= MAX_HITS) "+" else ""}") }
+                items(hits, key = { "h${it.chat.id}|${it.m.ts}|${it.m.from}" }) { h -> HitRow(h) { vm.openAt(h.chat.id, h.m.ts) } }
+            }
+            if (all.isNotEmpty() && query.isEmpty()) item {
                 Text(
                     "اضغط مطوّلاً على محادثة حتى تمسحها", fontSize = 12.sp, color = c.onSurfaceVariant.copy(alpha = .7f),
                     modifier = Modifier.fillMaxWidth().padding(16.dp), textAlign = TextAlign.Center,
@@ -232,6 +241,57 @@ fun ChatListScreen(vm: AppViewModel) {
             confirmButton = { TextButton(onClick = { vm.deleteChat(ch.id); toDelete = null }) { Text("امسح", color = c.error) } },
             dismissButton = { TextButton(onClick = { toDelete = null }) { Text("لا") } },
         )
+    }
+}
+
+private const val MAX_HITS = 80
+
+private class Hit(val chat: Chat, val m: ChatMessage, val text: String, val at: IntRange)
+
+/** Messages holding [query] in what was said or in its translation; chats come newest first already. */
+private fun searchMessages(chats: List<Chat>, query: String): List<Hit> {
+    val out = ArrayList<Hit>()
+    for (ch in chats) for (m in ch.messages.asReversed()) {
+        if (out.size >= MAX_HITS) return out
+        val heard = m.heard.takeIf { it != UNHEARD }.orEmpty()
+        val h = TextMatch.find(heard, query)
+        if (h != null) { out.add(Hit(ch, m, heard, h)); continue }
+        TextMatch.find(m.translation, query)?.let { out.add(Hit(ch, m, m.translation, it)) }
+    }
+    return out
+}
+
+@Composable
+private fun SearchHeader(text: String) {
+    Text(
+        text, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
+    )
+}
+
+/** A message found by the search: which chat, who said it, and the words lit up. */
+@Composable
+private fun HitRow(h: Hit, onOpen: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val (piece, at) = remember(h) { TextMatch.snippet(h.text, h.at) }
+    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        TopicAvatar(h.chat.topic, 40)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(h.chat.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(chatTime(h.m.ts), fontSize = 12.sp, color = c.onSurfaceVariant)
+            }
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = c.onSurfaceVariant)) { append(speakerName(h.chat, h.m) + ": ") }
+                    append(piece.substring(0, at.first))
+                    withStyle(SpanStyle(background = Saffron.copy(alpha = .4f), fontWeight = FontWeight.Bold)) { append(piece.substring(at.first, at.last + 1)) }
+                    append(piece.substring(at.last + 1))
+                },
+                fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -317,7 +377,18 @@ fun ChatScreen(vm: AppViewModel, chat: Chat, withMic: WithMic) {
     val draft = vm.chats.draft.takeIf { busy }
     val listState = rememberLazyListState()
     val count = chat.messages.size + (if (draft != null) 1 else 0)
-    LaunchedEffect(count, draft?.translation) { val total = listState.layoutInfo.totalItemsCount; if (total > 0) listState.animateScrollToItem(total - 1) }
+    LaunchedEffect(count, draft?.translation) {
+        if (vm.jumpTo != null) return@LaunchedEffect // a message picked from the search: stay on it
+        val total = listState.layoutInfo.totalItemsCount; if (total > 0) listState.animateScrollToItem(total - 1)
+    }
+    var lit by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(chat.id, vm.jumpTo) {
+        val ts = vm.jumpTo ?: return@LaunchedEffect
+        val i = rows(chat).indexOfFirst { it.message?.ts == ts }
+        if (i >= 0) { listState.scrollToItem(maxOf(0, i - 1)); lit = ts }
+        vm.jumpTo = null
+    }
+    LaunchedEffect(lit) { if (lit != null) { kotlinx.coroutines.delay(2500); lit = null } }
 
     Column(Modifier.fillMaxSize().background(if (isDark(c)) c.background else Color(0xFFEFF3F2))) {
         ChatHeader(vm, chat, withMic)
@@ -329,7 +400,7 @@ fun ChatScreen(vm: AppViewModel, chat: Chat, withMic: WithMic) {
             items(rows(chat), key = { it.key }) { r ->
                 if (r.day != null) DaySeparator(r.day)
                 else r.message?.let { m ->
-                    Bubble(vm, chat, m, onFix = { typeLang = m.from; text = if (m.heard == UNHEARD) "" else m.heard; typing = true })
+                    Bubble(vm, chat, m, lit = lit == m.ts, onFix = { typeLang = m.from; text = if (m.heard == UNHEARD) "" else m.heard; typing = true })
                 }
             }
             if (draft != null) item(key = "draft") { Bubble(vm, chat, draft, draft = true, onFix = {}) }
@@ -496,7 +567,7 @@ private fun DaySeparator(label: String) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Bubble(vm: AppViewModel, chat: Chat, m: ChatMessage, draft: Boolean = false, onFix: () -> Unit) {
+private fun Bubble(vm: AppViewModel, chat: Chat, m: ChatMessage, draft: Boolean = false, lit: Boolean = false, onFix: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     val mine = m.from == Lang.AR
@@ -515,7 +586,11 @@ private fun Bubble(vm: AppViewModel, chat: Chat, m: ChatMessage, draft: Boolean 
             Surface(
                 shape = RoundedCornerShape(topStart = if (mine) 4.dp else 18.dp, topEnd = if (mine) 18.dp else 4.dp, bottomStart = 18.dp, bottomEnd = 18.dp),
                 color = bg, shadowElevation = 1.dp,
-                border = if (isPlaying) BorderStroke(2.dp, if (mine) c.primary else Saffron) else null,
+                border = when {
+                    lit -> BorderStroke(3.dp, Saffron) // picked from the search
+                    isPlaying -> BorderStroke(2.dp, if (mine) c.primary else Saffron)
+                    else -> null
+                },
                 modifier = Modifier.widthIn(max = 320.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .combinedClickable(enabled = !draft, onClick = { vm.replayMessage(m) }, onLongClick = { menu = true }),
@@ -537,6 +612,7 @@ private fun Bubble(vm: AppViewModel, chat: Chat, m: ChatMessage, draft: Boolean 
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
                         if (draft) Text("يترجم…", fontSize = 11.sp, color = c.onSurfaceVariant)
+                        else if (vm.reworking == m.ts) Text("Gemini يشتغل عليها…", fontSize = 11.sp, color = c.primary, fontWeight = FontWeight.Bold)
                         else {
                             Text(SimpleDateFormat("h:mm a", arIQ).format(Date(m.ts)), fontSize = 11.sp, color = c.onSurfaceVariant)
                             if (lastVoice?.text == m.translation) {
@@ -552,10 +628,21 @@ private fun Bubble(vm: AppViewModel, chat: Chat, m: ChatMessage, draft: Boolean 
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem(text = { Text("كبّر") }, leadingIcon = { Icon(Ic.Expand, null) }, onClick = { menu = false; vm.showMessage(m) })
                 DropdownMenuItem(text = { Text("نسخ") }, leadingIcon = { Icon(Ic.Copy, null) }, onClick = { menu = false; ctx.copyText(m.translation); vm.toast("انتسخت") })
+                DropdownMenuItem(text = { Text("مشاركة بالواتساب") }, leadingIcon = { Icon(Ic.Share, null) }, onClick = { menu = false; ctx.shareToWhatsApp(m.translation) })
                 DropdownMenuItem(text = { Text("رسالة صوتية لواتساب") }, leadingIcon = { Icon(Ic.Send, null) }, onClick = { menu = false; vm.noteFromMessage(m) })
                 val fav = vm.history.isFav(m.heard, m.translation)
                 DropdownMenuItem(text = { Text(if (fav) "شيل من المحفوظة" else "حفظ") }, leadingIcon = { Icon(Ic.Star, null, tint = if (fav) Saffron else c.onSurfaceVariant) }, onClick = { menu = false; vm.history.toggleFav(m.heard, m.translation, m.from) })
-                DropdownMenuItem(text = { Text("تصحيح: اكتبها من جديد") }, leadingIcon = { Icon(Ic.Keyboard, null) }, onClick = { menu = false; onFix() })
+                if (m.heard != UNHEARD) {
+                    DropdownMenuItem(
+                        text = { Column { Text("صحّح الترجمة"); Text("Gemini يراجعها ويصلّحها إذا بيها غلط", fontSize = 11.sp, color = c.onSurfaceVariant) } },
+                        leadingIcon = { Icon(Ic.Check, null) }, onClick = { menu = false; vm.fixTranslation(m) },
+                    )
+                    if (mine) DropdownMenuItem(
+                        text = { Column { Text("قولها بأدب أكثر"); Text("بالتعارف الإيراني: لطفاً، ببخشید…", fontSize = 11.sp, color = c.onSurfaceVariant) } },
+                        leadingIcon = { Icon(Ic.Heart, null, tint = Saffron) }, onClick = { menu = false; vm.politer(m) },
+                    )
+                }
+                DropdownMenuItem(text = { Text(if (mine) "عدّل كلامي واكتبه من جديد" else "اكتب كلامه من جديد") }, leadingIcon = { Icon(Ic.Keyboard, null) }, onClick = { menu = false; onFix() })
             }
         }
     }

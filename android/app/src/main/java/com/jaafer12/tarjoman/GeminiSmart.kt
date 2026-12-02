@@ -157,9 +157,12 @@ object GeminiSmart {
      * Checks a live translation against what the accurate model heard. Returns null when it is right,
      * or the corrected translation. Tested: caught a wrong name and 108 instead of 180, passed correct ones (6/6, ~1 s).
      */
-    suspend fun check(said: String, live: String, from: Lang, key: String, names: List<String> = emptyList()): String? {
+    suspend fun check(
+        said: String, live: String, from: Lang, key: String, names: List<String> = emptyList(),
+        context: List<Turn> = emptyList(), scene: String = "",
+    ): String? {
         val target = if (from == Lang.AR) "natural everyday Tehran Persian" else "clear Iraqi Arabic"
-        val prompt = "A live voice interpreter translated a sentence. Check it.\n" +
+        val prompt = "A live voice interpreter translated a sentence. Check it." + sceneText(scene) + contextText(context) + "\n" +
             "What the speaker actually said (${if (from == Lang.AR) "Iraqi Arabic" else "Persian"}): $said\n" +
             "What the interpreter said: $live\n" +
             "ok = true if the interpreter conveyed the same meaning, with the same names and the same numbers. Small wording differences are fine.\n" +
@@ -174,6 +177,26 @@ object GeminiSmart {
             .put("generationConfig", JSONObject().put("temperature", 0).put("responseMimeType", "application/json").put("responseSchema", schema))
         val o = JSONObject(post(MODELS[0], body, key, timeoutMs = 10000))
         return if (o.optBoolean("ok", true)) null else o.optString("fixed").trim().ifEmpty { null }
+    }
+
+    /**
+     * The traveller's sentence said again more politely in Persian: Iranians soften requests with taarof, and a
+     * plain translation ("give me water") can sound rude to them. Same meaning, names and numbers.
+     */
+    suspend fun politer(ar: String, fa: String, key: String, scene: String = ""): String {
+        val prompt = "An Iraqi traveller in Iran said (Iraqi Arabic): $ar\n" +
+            "An interpreter said it in Persian as: $fa\n" +
+            "Say it again in Persian so it sounds more polite and warm, the way a courteous Iranian speaks to a stranger: " +
+            "شما with plural verbs, and a fitting polite formula where it is natural (ببخشید، لطفاً، اگه زحمتی نیست، خیلی ممنون، قربون شما، خسته نباشید). " +
+            "Keep exactly the same meaning, names, numbers and prices; never add a request, a fact or a question. " +
+            "One or two short sentences of everyday spoken Tehran Persian (not formal written Persian), in Persian script with ی and ک." + sceneText(scene)
+        val schema = JSONObject().put("type", "OBJECT")
+            .put("properties", JSONObject().put("fa", JSONObject().put("type", "STRING")))
+            .put("required", JSONArray().put("fa"))
+        val body = JSONObject()
+            .put("contents", JSONArray().put(parts(JSONObject().put("text", prompt)).put("role", "user")))
+            .put("generationConfig", JSONObject().put("temperature", 0.3).put("maxOutputTokens", 4000).put("responseMimeType", "application/json").put("responseSchema", schema))
+        return JSONObject(call(body, key, timeoutMs = 12000)).optString("fa").trim()
     }
 
     /** A voice message understood: its language, its words, and their meaning in the other language. */

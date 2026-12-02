@@ -1048,6 +1048,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         noteJob = viewModelScope.launch { makeNoteVoice(m.heard, m.translation, m.from.other) }
     }
 
+    // ---------- one message reworked: checked again, or said more politely ----------
+    /** The time of the message being reworked, so its bubble shows it is busy. */
+    var reworking by mutableStateOf<Long?>(null); private set
+
+    /** Gemini checks a message's translation against what was said (with the chat as context) and fixes it if wrong. */
+    fun fixTranslation(m: ChatMessage) = rework(m) { key ->
+        val ctx = chats.current?.messages.orEmpty().filter { it.ts < m.ts && it.heard != UNHEARD }.takeLast(6).map { Turn(it.from, it.heard, it.translation) }
+        val fixed = GeminiSmart.check(m.heard, m.translation, m.from, key, chatNames(), ctx, scene())
+        if (fixed == null) say("الترجمة صحيحة ✓")
+        fixed
+    }
+
+    /** The traveller's Persian said again with the courtesy Iranians expect. */
+    fun politer(m: ChatMessage) = rework(m) { key -> GeminiSmart.politer(m.heard, m.translation, key, scene()) }
+
+    private fun rework(m: ChatMessage, work: suspend (String) -> String?) {
+        if (m.heard == UNHEARD || reworking != null) return
+        val key = store.geminiKey ?: run { say("هذي تحتاج مفتاح Gemini من الإعدادات"); return }
+        if (!GeminiLink.usable) { say("Gemini مو واصل هسه. شغّل الإنترنت أو VPN وحاول مرة ثانية"); return }
+        stopSpeaking()
+        reworking = m.ts
+        viewModelScope.launch {
+            try {
+                val t = work(key)?.trim()?.trim('"', '«', '»')
+                if (!t.isNullOrBlank() && t != m.translation) {
+                    chats.replace(m.from, m.heard, m.translation, m.heard, t)
+                    history.replace(m.heard, m.translation, m.heard, t, m.from)
+                    speak(t, m.from.other) // the other person hears the better one
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say(geminiErrorText(e))
+            } finally {
+                reworking = null
+            }
+        }
+    }
+
+    /** A message picked from the search: the chat scrolls to it and lights it up. */
+    var jumpTo by mutableStateOf<Long?>(null)
+    fun openAt(chatId: Long, ts: Long) { openChat(chatId); jumpTo = ts }
+
     fun stopAll() { stopLive(); listener.cancel(); recJob?.cancel(); recorder?.stop(); listeningOwner = null; hearingOwner = null; micLevel = 0f; stopSpeaking() }
 
     override fun onCleared() {
