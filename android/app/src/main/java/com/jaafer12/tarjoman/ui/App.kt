@@ -26,7 +26,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -101,13 +104,22 @@ fun App(vm: AppViewModel) {
     val keepOn = vm.show != null || vm.liveOwner != null || vm.listeningOwner != null || vm.hearingOwner != null
     SideEffect { view.keepScreenOn = keepOn }
 
+    // An open chat fills the screen, with its own header and mics, like a messaging app.
+    vm.chats.current?.let { chat ->
+        Scaffold(snackbarHost = { SnackbarHost(snack) }, containerColor = MaterialTheme.colorScheme.background) { _ ->
+            Box(Modifier.imePadding().fillMaxSize()) { ChatScreen(vm, chat, withMic) }
+        }
+        Dialogs(vm, withMic)
+        return
+    }
+
     Scaffold(
-        topBar = { TopBar(vm) },
+        topBar = { TopBar(vm, onQuick = { vm.stopAll(); tab = 3 }) },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                listOf("ترجمة" to Ic.Translate, "محادثة" to Ic.Chat, "عبارات" to Ic.Book, "السجل" to Ic.History).forEachIndexed { i, (label, icon) ->
+                listOf("المحادثات" to Ic.Chat, "عبارات" to Ic.Book, "المحفوظة" to Ic.Star).forEachIndexed { i, (label, icon) ->
                     NavigationBarItem(
-                        selected = tab == i,
+                        selected = tab == i || (i == 0 && tab == 3),
                         onClick = { if (tab != i) { vm.stopAll(); tab = i } },
                         icon = { Icon(icon, null) },
                         label = { Text(label, fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal) },
@@ -128,15 +140,20 @@ fun App(vm: AppViewModel) {
             if (up != null && !bannerClosed) UpdateBanner(up.version, up.notes.firstOrNull(), onOpen = { vm.updates.showUpdate = true }, onClose = { bannerClosed = true })
             Box(Modifier.weight(1f)) {
                 when (tab) {
-                    0 -> TranslateScreen(vm, withMic)
-                    1 -> ConversationScreen(vm, withMic)
-                    2 -> PhrasesScreen(vm)
-                    else -> HistoryScreen(vm)
+                    0 -> ChatListScreen(vm)
+                    1 -> PhrasesScreen(vm)
+                    2 -> HistoryScreen(vm, startFav = true)
+                    else -> { androidx.activity.compose.BackHandler { tab = 0 }; TranslateScreen(vm, withMic) }
                 }
             }
         }
     }
 
+    Dialogs(vm, withMic)
+}
+
+@Composable
+private fun Dialogs(vm: AppViewModel, withMic: WithMic) {
     vm.show?.let { ShowDialog(it, vm) }
     if (vm.updates.showNews) NewsDialog(vm)
     if (vm.showSettings) SettingsDialog(vm)
@@ -147,7 +164,7 @@ fun App(vm: AppViewModel) {
 }
 
 @Composable
-private fun TopBar(vm: AppViewModel) {
+private fun TopBar(vm: AppViewModel, onQuick: () -> Unit) {
     val bar = if (MaterialTheme.colorScheme.background.luminance() > 0.5f) Firuzeh else MaterialTheme.colorScheme.surface
     Surface(color = bar, contentColor = Color.White) {
         Row(
@@ -168,14 +185,21 @@ private fun TopBar(vm: AppViewModel) {
                     GeminiIndicator(vm)
                 }
             }
+            var menu by remember { mutableStateOf(false) }
             Box {
-                IconButton(onClick = { if (vm.updates.update != null) vm.updates.showUpdate = true else vm.updates.checkUpdate(true) }) {
-                    Icon(Ic.Update, "تحقق من التحديث", tint = Color.White)
-                }
+                IconButton(onClick = { menu = true }) { Icon(Ic.Menu, "القائمة", tint = Color.White) }
                 if (vm.updates.update != null) Box(Modifier.padding(10.dp).size(10.dp).clip(CircleShape).background(Saffron).align(Alignment.TopStart))
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(text = { Text("ترجمة سريعة (نص أو صوت)") }, leadingIcon = { Icon(Ic.Translate, null) }, onClick = { menu = false; onQuick() })
+                    DropdownMenuItem(text = { Text("استهلاكي اليوم") }, leadingIcon = { Icon(Ic.Meter, null) }, onClick = { menu = false; vm.showUsage = true })
+                    DropdownMenuItem(
+                        text = { Text(if (vm.updates.update != null) "تحديث جديد ${vm.updates.update!!.version}" else "تحقق من التحديث") },
+                        leadingIcon = { Icon(Ic.Update, null, tint = if (vm.updates.update != null) Saffron else LocalContentColor.current) },
+                        onClick = { menu = false; if (vm.updates.update != null) vm.updates.showUpdate = true else vm.updates.checkUpdate(true) },
+                    )
+                    DropdownMenuItem(text = { Text("الإعدادات") }, leadingIcon = { Icon(Ic.Settings, null) }, onClick = { menu = false; vm.prep.refreshOffline(); vm.showSettings = true })
+                }
             }
-            IconButton(onClick = { vm.showUsage = true }) { Icon(Ic.Meter, "استهلاكي اليوم", tint = Color.White) }
-            IconButton(onClick = { vm.prep.refreshOffline(); vm.showSettings = true }) { Icon(Ic.Settings, "الإعدادات", tint = Color.White) }
         }
     }
 }

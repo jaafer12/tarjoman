@@ -30,7 +30,10 @@ class Translator(private val ctx: Context, private val store: Store) {
         Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(mlCode(from)).setTargetLanguage(mlCode(from.other)).build())
     }
 
-    suspend fun translate(text: String, from: Lang, smart: Boolean = false, context: List<Turn> = emptyList()): Result {
+    suspend fun translate(
+        text: String, from: Lang, smart: Boolean = false, context: List<Turn> = emptyList(),
+        scene: String = "", names: List<String> = store.names,
+    ): Result {
         val t = text.trim()
         if (t.isEmpty()) return Result("", "")
         phraseIndex[from]?.get(normalize(t))?.let { return Result(it, "عبارة جاهزة") }
@@ -39,7 +42,7 @@ class Translator(private val ctx: Context, private val store: Store) {
         if (smart && key != null) {
             // "g3|": translations saved before 2.7.3 came from a model that got more of them wrong, so they are not reused
             store.memo(from, "g3|$t")?.let { if (context.isEmpty()) return Result(it, "Gemini ذكي") }
-            attempt { GeminiSmart.translate(t, from, key, context, store.names) }?.let { store.putMemo(from, "g3|$t", it); return Result(it, "Gemini ذكي") }
+            attempt { GeminiSmart.translate(t, from, key, context, names, scene) }?.let { store.putMemo(from, "g3|$t", it); return Result(it, "Gemini ذكي") }
         }
         // The plain translators know only standard Arabic: Iraqi words go to them in standard form.
         // "s2|": answers saved before 2.8.2 were made from the raw Iraqi words, so they are not reused.

@@ -49,8 +49,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages
     private fun say(m: String) { _messages.tryEmit(m) }
+    fun toast(m: String) = say(m)
 
     val history = HistoryBook(store, ::say)
+    private val chatFile = java.io.File(app.filesDir, "chats.json")
+    private val chatSaver = java.util.concurrent.Executors.newSingleThreadExecutor()
+    /** The saved conversations (the chats screen). */
+    val chats = ChatBook(
+        load = { runCatching { chatFile.takeIf { it.exists() }?.readText() }.getOrNull() },
+        save = { s -> chatSaver.execute { runCatching { val tmp = java.io.File(chatFile.path + ".tmp"); tmp.writeText(s); tmp.renameTo(chatFile) } } },
+    )
     val updates = UpdateCenter(app, store, viewModelScope, ::say)
     val prep = TravelPrep(app, store, speaker, translator, viewModelScope, ::say)
 
@@ -112,7 +120,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (text.isBlank()) { output = ""; engine = ""; busy = false; return }
         busy = true
         try {
-            val r = translator.translate(text, from, smart = smart && smartReady(), context = turns.toList())
+            val r = translator.translate(text, from, smart = smart && smartReady(), context = turns.toList(), scene = scene(), names = chatNames())
             output = r.text; engine = r.engine; provisional = partial; error = null
             if (partial) return
             if (commit) { history.add(text.trim(), r.text, from); remember(from, text.trim(), r.text); learnFix(text) }
@@ -242,14 +250,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 coroutineScope {
                     // Left out for a few minutes after it failed twice in a row (see AccurateGate).
                     val accurate = if (!AccurateHearing.usable()) null
-                        else async { runCatching { withTimeout(35_000) { GeminiSmart.transcribe(wav, lang, key, GeminiSmart.HEAR_ACCURATE, store.names) } } }
-                    val fast = async { runCatching { GeminiSmart.transcribe(wav, lang, key, GeminiSmart.HEAR_FAST, store.names) } }
+                        else async { runCatching { withTimeout(35_000) { GeminiSmart.transcribe(wav, lang, key, GeminiSmart.HEAR_ACCURATE, chatNames()) } } }
+                    val fast = async { runCatching { GeminiSmart.transcribe(wav, lang, key, GeminiSmart.HEAR_FAST, chatNames()) } }
                     val quick = fast.await().getOrNull()
                     val quickAt = SystemClock.elapsedRealtime()
                     var draft = ""
                     if (!quick.isNullOrBlank() && accurate?.isActive == true) {
                         hearingStage = if (lang == Lang.AR) "يتأكد من كلامك…" else "در حال بررسی…"
-                        draft = runCatching { translator.translate(quick, lang, smart = true, context = turns.toList()).text }.getOrDefault("")
+                        draft = runCatching { translator.translate(quick, lang, smart = true, context = turns.toList(), scene = scene(), names = chatNames()).text }.getOrDefault("")
                         if (accurate.isActive) onDraft(quick, draft)
                     }
                     val sure: Result<String>? = when {
@@ -271,7 +279,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     // The accurate model heard the same words: the draft is already their translation. Asking again
                     // costs a request (free keys get few a minute) and a second or two of waiting.
                     val t = if (draft.isNotBlank() && sameWords(heard, quick)) draft
-                        else translator.translate(heard, lang, smart = true, context = turns.toList()).text
+                        else translator.translate(heard, lang, smart = true, context = turns.toList(), scene = scene(), names = chatNames()).text
                     remember(lang, heard, t)
                     onFinal(heard, t)
                 }
@@ -341,11 +349,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun theirs(other: Lang) = if (other == Lang.FA) "طرف مقابل می‌گوید:" else "الطرف الثاني يگول:"
     private fun convDraft(lang: Lang, heard: String, t: String) {
         setSide(lang, ConvSide(mine(lang), heard, true)); setSide(lang.other, ConvSide(theirs(lang.other), t, true))
+        chats.draft = ChatMessage(lang, heard, t, 0)
     }
     private fun convFinal(lang: Lang, heard: String, t: String, spoken: Boolean = false) {
         setSide(lang, ConvSide(mine(lang), heard)); setSide(lang.other, ConvSide(theirs(lang.other), t))
         lastSpoken[lang.other] = t
         history.add(heard, t, lang)
+        chats.add(lang, heard, t)
         if (!spoken) speak(t, lang.other) // the other person always hears it
     }
 
@@ -384,18 +394,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun convTranslate(lang: Lang, text: String, partial: Boolean) {
         setSide(lang, ConvSide(if (lang == Lang.AR) "أنت حچيت:" else "شما گفتید:", text, partial))
         try {
-            val r = translator.translate(text, lang, smart = !partial && smartReady(), context = turns.toList())
+            val r = translator.translate(text, lang, smart = !partial && smartReady(), context = turns.toList(), scene = scene(), names = chatNames())
             val other = lang.other
             setSide(other, ConvSide(if (other == Lang.FA) "طرف مقابل می‌گوید:" else "الطرف الثاني يگول:", r.text, partial))
-            if (!partial) {
+            if (partial) chats.draft = ChatMessage(lang, text, r.text, 0)
+            else {
                 remember(lang, text, r.text)
                 lastSpoken[other] = r.text
                 history.add(text, r.text, lang)
+                chats.add(lang, text, r.text)
+                if (lang == Lang.FA) loadReplies()
                 speak(r.text, other) // the other person always hears it
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            chats.draft = null
+            say(if ((e as? Translator.Failed)?.offline == true) "ماكو إنترنت، ما گدرت أترجم" else "ما گدرت أترجم هسه، حاول مرة ثانية")
             setSide(lang.other, ConvSide("", if ((e as? Translator.Failed)?.offline == true) "ماكو إنترنت / اینترنت نیست" else "خطأ بالترجمة"))
         }
     }
@@ -514,6 +529,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             setSide(from, ConvSide(mine(from), heard, true))
             if (said.isNotEmpty()) setSide(from.other, ConvSide(theirs(from.other), said, true))
+            chats.draft = ChatMessage(from, heard, said, 0)
         }
     }
 
@@ -556,7 +572,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!GeminiLink.usable) return
         // While the accurate model is paused (it kept failing), there is no check: it would only time out.
         val check = store.liveCheck && AccurateHearing.usable()
-        val names = store.names
+        val names = chatNames()
         verifyJob?.cancel()
         verifyJob = viewModelScope.launch {
             verifying = check
@@ -593,7 +609,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     lastSpoken[from.other] = fixed
                     canRedo = false
                     if (owner == "main") { input = sure; if (from == Lang.AR) heardArabic(sure); output = fixed; engine = "تصحيح تلقائي"; provisional = false }
-                    else { setSide(from, ConvSide(mine(from), sure)); setSide(from.other, ConvSide(if (from.other == Lang.FA) "اصلاح شد:" else "تصحيح:", fixed)) }
+                    else { chats.replace(from, shown, live, sure!!, fixed); setSide(from, ConvSide(mine(from), sure)); setSide(from.other, ConvSide(if (from.other == Lang.FA) "اصلاح شد:" else "تصحيح:", fixed)) }
                     say("الترجمة الفورية كان بيها غلط، انقرى التصحيح")
                     speak((if (from.other == Lang.FA) "ببخشید، درستش اینه: " else "عفواً، التصحيح: ") + fixed, from.other)
                     if (from == Lang.FA) loadReplies()
@@ -613,6 +629,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (sure) engine = "Gemini مباشر ✓ متأكد"
         } else {
             setSide(from, ConvSide(mine(from) + if (sure) " ✓" else "", words))
+            chats.replace(from, old, live, words, live)
         }
     }
 
@@ -784,7 +801,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!store.quickReplies || !GeminiLink.usable) return
         repliesJob?.cancel()
         repliesJob = viewModelScope.launch {
-            replies = runCatching { GeminiSmart.replies(turns.toList(), key) }.getOrDefault(emptyList())
+            replies = runCatching { GeminiSmart.replies(turns.toList(), key, scene()) }.getOrDefault(emptyList())
         }
     }
 
@@ -793,6 +810,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         replies = emptyList()
         remember(Lang.AR, r.ar, r.fa)
         history.add(r.ar, r.fa, Lang.AR)
+        chats.add(Lang.AR, r.ar, r.fa)
         lastSpoken[Lang.FA] = r.fa
         setSide(Lang.AR, ConvSide(mine(Lang.AR), r.ar)); setSide(Lang.FA, ConvSide(theirs(Lang.FA), r.fa))
         changeFrom(Lang.AR); heardArabic(null); input = r.ar; output = r.fa; engine = "رد سريع"; provisional = false; error = null
@@ -962,6 +980,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prep.countCached()
         checkKeyTier()
         viewModelScope.launch { delay(1500); updates.checkUpdate(false) }
+    }
+
+    // ---------- chats ----------
+    /** The open chat's setting, for Gemini ("" outside a chat or without a topic). */
+    private fun scene(): String = chats.current?.topic?.scene.orEmpty()
+    /** The traveller's saved names plus the open chat's other person. */
+    private fun chatNames(): List<String> = store.names + listOfNotNull(chats.current?.other?.takeIf { it.isNotBlank() })
+
+    /** Gemini remembers the open chat: its last exchanges are the context for the next translation. */
+    private fun chatContext() {
+        turns.clear()
+        chats.current?.messages?.filter { it.heard != UNHEARD }?.takeLast(10)?.forEach { remember(it.from, it.heard, it.translation) }
+        replies = emptyList(); repliesJob?.cancel(); canRedo = false
+    }
+
+    fun newChat(topic: Topic, other: String) { stopAll(); chats.create(topic, other); chats.visible = true; chatContext() }
+    fun openChat(id: Long) { stopAll(); chats.open(id); chats.visible = true; chatContext() }
+    fun leaveChat() {
+        stopAll()
+        chats.current?.takeIf { it.messages.isEmpty() }?.let { chats.delete(it.id) } // opened and left without a word
+        chats.close(); turns.clear(); replies = emptyList() }
+    fun deleteChat(id: Long) { if (chats.currentId == id) leaveChat(); chats.delete(id) }
+
+    fun replayMessage(m: ChatMessage) = speak(m.translation, m.from.other)
+    fun showMessage(m: ChatMessage) { show = ShowData(m.translation, m.from.other, m.heard) }
+    /** A chat message's translation as a voice message to send on WhatsApp. */
+    fun noteFromMessage(m: ChatMessage) {
+        stopAll(); noteJob?.cancel()
+        if (store.geminiKey == null) { say("الرسائل الصوتية تحتاج مفتاح Gemini من الإعدادات"); return }
+        noteJob = viewModelScope.launch { makeNoteVoice(m.heard, m.translation, m.from.other) }
     }
 
     fun stopAll() { stopLive(); listener.cancel(); recJob?.cancel(); recorder?.stop(); listeningOwner = null; hearingOwner = null; micLevel = 0f; stopSpeaking() }

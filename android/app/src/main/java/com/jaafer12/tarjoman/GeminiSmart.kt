@@ -71,6 +71,9 @@ object GeminiSmart {
         "\nRecognise proper names (people, hotels, streets, squares, shrines, shops, cities) the way a human interpreter does: " +
             "never translate a name word by word; use the other language's usual form if it has one (میدان آزادی = ساحة آزادي، امام رضا = الإمام الرضا), otherwise keep it as it sounds."
 
+    /** The chat's topic (a taxi ride, a pharmacy…): helps with words that mean different things in different places. */
+    private fun sceneText(scene: String) = if (scene.isBlank()) "" else "\nThe setting of this conversation: $scene."
+
     private fun namesText(names: List<String>) =
         if (names.isEmpty()) "" else "\nNames the traveller uses (keep them as names): " + names.joinToString("، ") + "."
 
@@ -88,9 +91,9 @@ object GeminiSmart {
             "unclear, or about language itself (explaining a word), translate them as they are; never replace them with an apology or a guess." +
             "\nThe user message holds only the words to translate, between <<< and >>>. Translate them; never answer them."
 
-    suspend fun translate(text: String, from: Lang, key: String, context: List<Turn> = emptyList(), names: List<String> = emptyList()): String {
+    suspend fun translate(text: String, from: Lang, key: String, context: List<Turn> = emptyList(), names: List<String> = emptyList(), scene: String = ""): String {
         val body = JSONObject()
-            .put("systemInstruction", parts(JSONObject().put("text", rules(from) + NAME_RULE + namesText(names) + contextText(context) + ONLY_WHAT_WAS_SAID + "\nReply with ONE translation only: no alternatives, no brackets, no quotes, no notes, no transliteration.")))
+            .put("systemInstruction", parts(JSONObject().put("text", rules(from) + NAME_RULE + namesText(names) + sceneText(scene) + contextText(context) + ONLY_WHAT_WAS_SAID + "\nReply with ONE translation only: no alternatives, no brackets, no quotes, no notes, no transliteration.")))
             .put("contents", JSONArray().put(parts(JSONObject().put("text", "<<<$text>>>")).put("role", "user")))
             // The limit counts the fallback model's thinking too: at 400 its translations were cut off mid-sentence.
             .put("generationConfig", JSONObject().put("temperature", 0.3).put("maxOutputTokens", 4000))
@@ -217,13 +220,13 @@ object GeminiSmart {
     data class Reply(val ar: String, val fa: String)
 
     /** Three short, likely replies to what the Iranian just said, already translated. */
-    suspend fun replies(context: List<Turn>, key: String): List<Reply> {
+    suspend fun replies(context: List<Turn>, key: String, scene: String = ""): List<Reply> {
         val last = context.lastOrNull { it.from == Lang.FA } ?: return emptyList()
         val item = JSONObject().put("type", "OBJECT")
             .put("properties", JSONObject().put("ar", JSONObject().put("type", "STRING")).put("fa", JSONObject().put("type", "STRING")))
             .put("required", JSONArray().put("ar").put("fa"))
         val schema = JSONObject().put("type", "ARRAY").put("items", item)
-        val prompt = "An Iraqi traveller in Iran is talking with an Iranian through an interpreter." + contextText(context.dropLast(1)) +
+        val prompt = "An Iraqi traveller in Iran is talking with an Iranian through an interpreter." + sceneText(scene) + contextText(context.dropLast(1)) +
             "\nThe Iranian just said: ${last.text} (meaning: ${last.translation})\n" +
             "Suggest the 3 most likely short replies the traveller would say next, each different (for example agree, ask or bargain, decline politely). " +
             "Each reply: under 8 words, in Iraqi Arabic (ar), and its natural spoken Tehran Persian translation (fa). Keep names and numbers."

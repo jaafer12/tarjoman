@@ -335,109 +335,6 @@ fun MicButton(listening: Boolean, size: Int, level: Float = 0f, busy: Boolean = 
     }
 }
 
-// ======================= Conversation =======================
-
-@Composable
-fun ConversationScreen(vm: AppViewModel, withMic: WithMic) {
-    val c = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize()) {
-        ConvHalf(vm, Lang.FA, vm.convFa, "طرف مقابل · فارسی", "صحبت کنید", "اینجا بنویسید…", withMic, Modifier.weight(1f).rotate(180f).background(c.surface))
-        HorizontalDivider(color = c.outline)
-        // Hands-free: the phone hears who is speaking, translates out loud, and listens again.
-        val on = vm.handsFree
-        Surface(
-            onClick = { withMic { vm.toggleHandsFree() } },
-            color = if (on) Saffron else c.primaryContainer, contentColor = if (on) Color(0xFF2B1A00) else c.primary,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (on) Ic.Stop else Ic.Mic, null)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    if (on) "محادثة بدون أزرار · ${liveLabel(vm)}${if (vm.verifying) " · يتأكد…" else ""}  (اضغط للإيقاف)" else "محادثة بدون أزرار: حط الهاتف بينكم واحچوا",
-                    fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, modifier = Modifier.weight(1f),
-                )
-                if (on) Box(Modifier.size(10.dp).scale(1f + vm.micLevel).clip(CircleShape).background(Color(0xFF2B1A00)))
-            }
-        }
-        HorizontalDivider(color = c.outline)
-        ConvHalf(vm, Lang.AR, vm.convAr, "أنا · العربية", "احچي", "اكتب هنا…", withMic, Modifier.weight(1f))
-    }
-}
-
-@Composable
-private fun ConvHalf(
-    vm: AppViewModel, lang: Lang, side: ConvSide, title: String, micLabel: String, hint: String,
-    withMic: WithMic, modifier: Modifier,
-) {
-    val c = MaterialTheme.colorScheme
-    var typing by rememberSaveable { mutableStateOf(false) }
-    var text by rememberSaveable { mutableStateOf("") }
-    val liveHere = vm.liveOwner == "conv-" + lang.code
-    val listening = vm.listeningOwner == "conv-" + lang.code || liveHere
-    val thinking = vm.hearingOwner == "conv-" + lang.code
-    Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, color = c.primary, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, modifier = Modifier.weight(1f))
-            IconButton(onClick = { vm.replay(lang) }) { Icon(Ic.Speaker, "أعد الصوت", tint = c.primary) }
-        }
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
-            if (side.caption.isNotEmpty()) Text(side.caption, fontSize = 13.sp, color = c.onSurfaceVariant)
-            Text(
-                side.text, fontSize = 24.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold,
-                color = c.secondary.copy(alpha = if (side.provisional) .55f else 1f),
-            )
-        }
-        if (lang == Lang.AR) {
-            QuickReplies(vm, compact = true)
-            if (vm.canRedo && (vm.liveOwner == null || vm.handsFree) && vm.hearingOwner == null) {
-                TextButton(onClick = { vm.redoAccurate(conv = true) }, contentPadding = PaddingValues(0.dp)) {
-                    Text("أعد آخر جملة بدقة (للأسعار والأسماء)", fontSize = 13.sp)
-                }
-            }
-        }
-        if (typing) {
-            Surface(shape = RoundedCornerShape(50), color = c.surfaceVariant, border = BorderStroke(1.dp, c.outline)) {
-                Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    BasicTextField(
-                        text, { text = it },
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = c.onSurface),
-                        cursorBrush = SolidColor(c.primary), singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { vm.convType(lang, text); text = "" }),
-                        modifier = Modifier.weight(1f).padding(vertical = 12.dp),
-                        decorationBox = { inner -> Box { if (text.isEmpty()) Text(hint, color = c.onSurfaceVariant); inner() } },
-                    )
-                    IconButton(onClick = { vm.convType(lang, text); text = "" }) { Icon(Ic.Send, "ترجم", tint = c.primary) }
-                }
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(
-                onClick = { withMic { vm.convMic(lang) } },
-                modifier = Modifier.weight(1f).height(60.dp), shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(containerColor = if (listening) Saffron else c.primary, contentColor = if (listening) Color(0xFF2B1A00) else c.onPrimary),
-            ) {
-                Icon(if (listening) Ic.Stop else Ic.Mic, null)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    when {
-                        thinking -> vm.hearingStage.ifEmpty { if (lang == Lang.FA) "در حال ترجمه…" else "يترجم…" }
-                        liveHere && vm.liveState == LiveInterpreter.State.SPEAKING -> if (lang == Lang.FA) "در حال ترجمه…" else "يترجم بصوت…"
-                        liveHere && vm.liveState == LiveInterpreter.State.CONNECTING -> "…"
-                        listening -> if (lang == Lang.FA) "گوش می‌دهم… (تمام شد؟ بزنید)" else "يسمع… (اضغط إذا خلصت)"
-                        else -> micLabel
-                    },
-                    fontSize = 17.sp, fontWeight = FontWeight.ExtraBold,
-                )
-            }
-            Surface(onClick = { typing = !typing }, shape = CircleShape, color = c.primaryContainer, contentColor = c.primary, modifier = Modifier.size(52.dp)) {
-                Box(contentAlignment = Alignment.Center) { Icon(Ic.Keyboard, "كيبورد") }
-            }
-        }
-    }
-}
-
 // ======================= Phrases =======================
 
 @Composable
@@ -491,9 +388,9 @@ fun PhrasesScreen(vm: AppViewModel) {
 // ======================= History =======================
 
 @Composable
-fun HistoryScreen(vm: AppViewModel) {
+fun HistoryScreen(vm: AppViewModel, startFav: Boolean = false) {
     val c = MaterialTheme.colorScheme
-    var favOnly by rememberSaveable { mutableStateOf(false) }
+    var favOnly by rememberSaveable { mutableStateOf(startFav) }
     var confirm by remember { mutableStateOf(false) }
     val list = vm.history.items.filter { !favOnly || it.fav }
     val fmt = remember { SimpleDateFormat("d MMM · h:mm a", Locale.forLanguageTag("ar-IQ")) }

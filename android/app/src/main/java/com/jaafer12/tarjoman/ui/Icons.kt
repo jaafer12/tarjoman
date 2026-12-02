@@ -30,5 +30,9 @@ object Ic {
     val Close = icon("close", "M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z")
     val Send = icon("send", "M2 21 23 12 2 3v7l15 2-15 2z")
     val Meter = icon("meter", "M4 20h16v2H4v-2Zm1-9h3v8H5v-8Zm5.5-5h3v13h-3V6Zm5.5 3h3v10h-3V9Z")
+    // RTL: "back" points right
+    val Back = icon("back", "M4 11h12.2l-5.6-5.6L12 4l8 8-8 8-1.4-1.4 5.6-5.6H4v-2Z")
+    val More = icon("more", "M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z")
+    val Menu = icon("menu", "M3 6h18v2H3V6Zm0 5h18v2H3v-2Zm0 5h18v2H3v-2Z")
     val Flip = icon("flip", "M12 4V1L8 5l4 4V6a6 6 0 0 1 6 6h2a8 8 0 0 0-8-8Zm0 14a6 6 0 0 1-6-6H4a8 8 0 0 0 8 8v3l4-4-4-4v3Z")
 }
