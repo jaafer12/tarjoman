@@ -15,6 +15,14 @@ import java.io.File
 import java.security.MessageDigest
 import kotlin.coroutines.resume
 
+/** Which voice spoke a translation, shown small under the speak button. */
+enum class VoiceSource(val label: String) { ELEVEN("صوت ElevenLabs"), GEMINI("صوت Gemini"), GOOGLE("صوت Google"), PHONE("صوت الهاتف") }
+
+/** The voice that spoke [text]; [why] says in a few words why ElevenLabs was skipped for Gemini. */
+data class VoiceUsed(val text: String, val source: VoiceSource, val why: String? = null) {
+    val label: String get() = source.label + (why?.let { " — $it" } ?: "")
+}
+
 /**
  * Speaks a translation out loud for the other person.
  * 0) Persian with an ElevenLabs key: the ElevenLabs voice (optional, faster), then the Gemini voice.
@@ -25,6 +33,10 @@ import kotlin.coroutines.resume
 class Speaker(private val ctx: Context, private val store: Store) {
     private val _speaking = MutableStateFlow(false)
     val speaking: StateFlow<Boolean> = _speaking
+
+    private val _lastVoice = MutableStateFlow<VoiceUsed?>(null)
+    /** The voice of the last spoken translation (null while none has played). */
+    val lastVoice: StateFlow<VoiceUsed?> = _lastVoice
 
     private val audio = ctx.getSystemService(AudioManager::class.java)
     private val cacheDir = File(ctx.cacheDir, "voice").apply { mkdirs() }
@@ -49,18 +61,20 @@ class Speaker(private val ctx: Context, private val store: Store) {
         stop()
         val my = ++gen
         _speaking.value = true
+        _lastVoice.value = null
         boostVolume()
         try {
-            // 1) Gemini AI voice (saved after the first time, so it replays offline)
+            // 1) ElevenLabs or Gemini AI voice (saved after the first time, so it replays offline)
             for (attempt in 1..2) { // a damaged saved voice is deleted and made again once
-                val f = aiFile(text, lang) ?: break
+                val v = aiVoice(text, lang) ?: break
                 if (gen != my) return true // stopped while the voice was being made
-                if (play(f) || gen != my) return true
-                f.delete()
+                _lastVoice.value = VoiceUsed(text, v.source, v.why)
+                if (play(v.file) || gen != my) return true
+                v.file.delete()
             }
             if (gen != my) return true
             // 2) Google's free voice has Arabic but no Persian (it answers 400): Persian falls back to the phone's engine.
-            if (lang == Lang.FA) return systemSpeak(text, lang)
+            if (lang == Lang.FA) return phoneSpeak(text, lang)
             val files = try {
                 chunks(text).map { voiceFile(it, lang) }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -70,6 +84,7 @@ class Speaker(private val ctx: Context, private val store: Store) {
             }
             if (gen != my) return true
             if (files != null) {
+                _lastVoice.value = VoiceUsed(text, VoiceSource.GOOGLE)
                 var played = false
                 for (f in files) {
                     if (play(f)) played = true else if (gen == my) f.delete()
@@ -77,10 +92,15 @@ class Speaker(private val ctx: Context, private val store: Store) {
                 }
                 if (played) return true
             }
-            return systemSpeak(text, lang)
+            return phoneSpeak(text, lang)
         } finally {
             if (gen == my) { restoreVolume(); _speaking.value = false }
         }
+    }
+
+    private suspend fun phoneSpeak(text: String, lang: Lang): Boolean {
+        _lastVoice.value = if (hasSystemVoice(lang)) VoiceUsed(text, VoiceSource.PHONE) else null
+        return systemSpeak(text, lang).also { if (!it) _lastVoice.value = null }
     }
 
     /**
@@ -149,6 +169,7 @@ class Speaker(private val ctx: Context, private val store: Store) {
         val f = elevenCacheFile(text, lang)
         if (f.ready()) return f
         val key = store.elevenKey ?: return null
+        lastElevenError = null // a stale error must not explain this attempt
         if (!ctx.isOnline()) return null
         return try {
             writeAtomically(f, ElevenVoice.synthesize(text.trim(), lang, key, store.maleVoice))
@@ -166,8 +187,21 @@ class Speaker(private val ctx: Context, private val store: Store) {
      * The saved AI voice for this text, or a new one: from ElevenLabs first when its key is set (Persian),
      * else or after it fails from Gemini, when a key is set and the phone is online.
      */
-    suspend fun aiFile(text: String, lang: Lang): File? {
-        if (usesEleven(lang)) elevenFile(text, lang)?.let { return it }
+    suspend fun aiFile(text: String, lang: Lang): File? = aiVoice(text, lang)?.file
+
+    private class AiVoice(val file: File, val source: VoiceSource, val why: String?)
+
+    private suspend fun aiVoice(text: String, lang: Lang): AiVoice? {
+        var why: String? = null
+        if (usesEleven(lang)) {
+            elevenFile(text, lang)?.let { return AiVoice(it, VoiceSource.ELEVEN, null) }
+            why = ElevenVoice.shortWhy(lastElevenError)
+        }
+        val v = geminiFile(text, lang) ?: return null
+        return AiVoice(v, VoiceSource.GEMINI, why)
+    }
+
+    private suspend fun geminiFile(text: String, lang: Lang): File? {
         val f = aiCacheFile(text, lang)
         if (f.ready()) return f
         val key = store.geminiKey ?: return lastElevenError?.let { lastAiError = it; null }

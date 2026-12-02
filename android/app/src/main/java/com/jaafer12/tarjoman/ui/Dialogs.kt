@@ -302,6 +302,9 @@ private fun ElevenSection(vm: AppViewModel) {
             visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
         )
+        if (key.isNotBlank() && !com.jaafer12.tarjoman.ElevenVoice.looksLikeKey(key)) {
+            Text(com.jaafer12.tarjoman.ElevenVoice.KEY_ID_HINT, fontSize = 12.sp, color = c.error, modifier = Modifier.padding(top = 4.dp))
+        }
         Spacer(Modifier.height(6.dp))
         Button(onClick = { vm.saveElevenKey(key) }, enabled = key.trim().length > 20) { Text("احفظ وجرّب الصوت") }
         return

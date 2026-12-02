@@ -27,6 +27,29 @@ class ElevenVoiceTest {
         assertTrue(geminiErrorText(ElevenVoice.errorFor(402, "")).contains("رصيد"))
     }
 
+    @Test fun pastedKeyIdIsTold() {
+        val body = """{"detail":{"status":"api_key_id_used_as_api_key","message":"invalid_api_key: you used the key ID"}}"""
+        val e = ElevenVoice.errorFor(400, body)
+        assertTrue(e.badKey)
+        assertEquals(ElevenVoice.KEY_ID_HINT, geminiErrorText(e))
+        assertTrue(ElevenVoice.KEY_ID_HINT.contains("sk_"))
+    }
+
+    @Test fun keyFieldSpotsAnId() {
+        assertTrue(ElevenVoice.looksLikeKey(" sk_0123456789abcdef "))
+        assertFalse(ElevenVoice.looksLikeKey("a".repeat(64)))
+    }
+
+    @Test fun voiceLabelSaysWhyElevenLabsWasSkipped() {
+        assertEquals("صوت ElevenLabs", VoiceUsed("x", VoiceSource.ELEVEN).label)
+        assertEquals("صوت الهاتف", VoiceUsed("x", VoiceSource.PHONE).label)
+        val quota = ElevenVoice.shortWhy(ElevenVoice.errorFor(402, ""))
+        assertEquals("صوت Gemini — خلص رصيد ElevenLabs", VoiceUsed("x", VoiceSource.GEMINI, quota).label)
+        assertEquals("ElevenLabs ما وصل", ElevenVoice.shortWhy(java.net.SocketTimeoutException()))
+        assertEquals("مفتاح ElevenLabs غلط", ElevenVoice.shortWhy(ElevenVoice.errorFor(401, "")))
+        assertEquals("ماكو إنترنت", ElevenVoice.shortWhy(null))
+    }
+
     @Test fun maleAndFemaleVoicesDiffer() = assertTrue(ElevenVoice.voice(true) != ElevenVoice.voice(false))
 
     @Test fun elevenCharsAreKept() {

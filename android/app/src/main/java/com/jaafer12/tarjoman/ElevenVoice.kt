@@ -15,7 +15,20 @@ import java.net.URI
  */
 object ElevenVoice {
     /** A message the user can act on, in Iraqi Arabic. */
-    class Failure(message: String, val badKey: Boolean = false) : IOException(message)
+    class Failure(message: String, val badKey: Boolean = false, val short: String = "ElevenLabs ما اشتغل") : IOException(message)
+
+    /** Said when the pasted text is the key's ID (64 hex), not the key itself. */
+    const val KEY_ID_HINT = "هذا رقم تعريف المفتاح مو المفتاح نفسه. المفتاح الصحيح يبدي بـ sk_ ويطلع مرة وحدة وقت ما تسوّيه بـ elevenlabs.io"
+
+    /** ElevenLabs keys start with sk_; anything else pasted is most likely the key's ID. */
+    fun looksLikeKey(k: String) = k.trim().startsWith("sk_")
+
+    /** Why ElevenLabs was skipped, in a few words for the voice label (null error: the phone was offline). */
+    fun shortWhy(e: Throwable?): String = when (e) {
+        null -> "ماكو إنترنت"
+        is Failure -> e.short
+        else -> "ElevenLabs ما وصل"
+    }
 
     const val MODEL = "eleven_v4_turbo" // the fast model; eleven_v4 was no clearer on the test sentences and ~0.4 s slower
     private const val FEMALE = "EXAVITQu4vr4xnSDxMaL" // Sarah
@@ -31,9 +44,12 @@ object ElevenVoice {
     fun errorFor(code: Int, body: String): Failure = when {
         // ElevenLabs answers an empty credit with 401 too: check for it before calling the key wrong
         code == 402 || body.contains("quota_exceeded") || body.contains("credits") ->
-            Failure("خلص رصيد ElevenLabs لهذا الشهر. الصوت يرجع لـ Gemini")
-        code == 401 || body.contains("invalid_api_key") -> Failure("مفتاح ElevenLabs غلط أو انحذف", badKey = true)
-        code == 429 -> Failure("ElevenLabs مشغول هسه، جرّب بعد شوية")
+            Failure("خلص رصيد ElevenLabs لهذا الشهر. الصوت يرجع لـ Gemini", short = "خلص رصيد ElevenLabs")
+        // the key's ID pasted instead of the key: 400 with this status (the body also says invalid_api_key)
+        body.contains("api_key_id_used_as_api_key") -> Failure(KEY_ID_HINT, badKey = true, short = "مفتاح ElevenLabs غلط")
+        code == 401 || body.contains("invalid_api_key") ->
+            Failure("مفتاح ElevenLabs غلط أو انحذف", badKey = true, short = "مفتاح ElevenLabs غلط")
+        code == 429 -> Failure("ElevenLabs مشغول هسه، جرّب بعد شوية", short = "ElevenLabs مشغول")
         else -> Failure("صوت ElevenLabs ما اشتغل (HTTP $code)")
     }
 

@@ -82,6 +82,7 @@ fun TranslateScreen(vm: AppViewModel, withMic: WithMic) {
     val c = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     val speaking by vm.speaker.speaking.collectAsState()
+    val lastVoice by vm.speaker.lastVoice.collectAsState()
     val inputFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     // The microphone sits in its own bar under the content, so it never covers anything.
     Column(Modifier.fillMaxSize()) {
@@ -177,6 +178,9 @@ fun TranslateScreen(vm: AppViewModel, withMic: WithMic) {
                             if (speaking) "إيقاف الصوت" else if (vm.from.other == Lang.FA) "شغّل الصوت بالفارسي للطرف الثاني" else "شغّل الصوت بالعربي",
                             fontSize = 16.sp, fontWeight = FontWeight.ExtraBold,
                         )
+                    }
+                    lastVoice?.takeIf { ready && it.text == vm.output }?.let {
+                        Text(it.label, fontSize = 11.sp, color = c.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterHorizontally))
                     }
                     Row {
                         SmallAction(Ic.Expand, "كبّر", ready, Modifier.weight(1f)) { vm.show = ShowData(vm.output, vm.from.other, vm.input) }
