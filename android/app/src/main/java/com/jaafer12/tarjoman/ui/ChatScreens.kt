@@ -246,6 +246,9 @@ fun ChatListScreen(vm: AppViewModel) {
 
 private const val MAX_HITS = 80
 
+/** "Fix the translation" and "say it more politely" in a message's menu: hidden until tested in the app (Google was busy). */
+private const val GEMINI_REWORK = false
+
 private class Hit(val chat: Chat, val m: ChatMessage, val text: String, val at: IntRange)
 
 /** Messages holding [query] in what was said or in its translation; chats come newest first already. */
@@ -632,7 +635,7 @@ private fun Bubble(vm: AppViewModel, chat: Chat, m: ChatMessage, draft: Boolean 
                 DropdownMenuItem(text = { Text("رسالة صوتية لواتساب") }, leadingIcon = { Icon(Ic.Send, null) }, onClick = { menu = false; vm.noteFromMessage(m) })
                 val fav = vm.history.isFav(m.heard, m.translation)
                 DropdownMenuItem(text = { Text(if (fav) "شيل من المحفوظة" else "حفظ") }, leadingIcon = { Icon(Ic.Star, null, tint = if (fav) Saffron else c.onSurfaceVariant) }, onClick = { menu = false; vm.history.toggleFav(m.heard, m.translation, m.from) })
-                if (m.heard != UNHEARD) {
+                if (GEMINI_REWORK && m.heard != UNHEARD) {
                     DropdownMenuItem(
                         text = { Column { Text("صحّح الترجمة"); Text("Gemini يراجعها ويصلّحها إذا بيها غلط", fontSize = 11.sp, color = c.onSurfaceVariant) } },
                         leadingIcon = { Icon(Ic.Check, null) }, onClick = { menu = false; vm.fixTranslation(m) },
