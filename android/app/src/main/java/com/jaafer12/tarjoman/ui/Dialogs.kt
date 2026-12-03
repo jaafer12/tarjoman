@@ -197,6 +197,49 @@ fun CrashDialog(report: String, vm: AppViewModel) {
     )
 }
 
+/** Asked once: send anonymous counts and crash reports to help improve the app. */
+@Composable
+fun ShareDialog(vm: AppViewModel) {
+    AlertDialog(
+        onDismissRequest = {}, // a choice is needed: closing it by mistake would ask again next time
+        title = { Text("تساعدنا نحسّن ترجمان؟") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("نرسل مرة باليوم أرقام بس: كم مرة Gemini فشل وليش، وشنو الأشياء اللي تستخدمها، وإذا التطبيق توقف وين صار الخطأ.")
+                Text(
+                    "ما نرسل كلامك ولا تسجيلاتك ولا مفاتيحك ولا موقعك. تگدر تطفيها بأي وقت من الإعدادات.",
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = { Button(onClick = { vm.changeShareData(true) }) { Text("موافق") } },
+        dismissButton = { TextButton(onClick = { vm.changeShareData(false) }) { Text("لا، شكراً") } },
+    )
+}
+
+/** A translation marked wrong: send that one sentence (and only it) so the translation can be improved? */
+@Composable
+fun RateDialog(vm: AppViewModel) {
+    val m = vm.rating ?: return
+    AlertDialog(
+        onDismissRequest = vm::cancelRating,
+        title = { Text("الترجمة غلط؟") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("ترسل هالجملة وترجمتها للمطوّر حتى نحسّن الترجمة؟ ما يروح وياها أي شي ثاني من المحادثة.")
+                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                    Column(Modifier.padding(10.dp)) {
+                        Text(m.heard, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(m.translation, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        },
+        confirmButton = { Button(onClick = { vm.sendRating(true) }) { Text("أرسلها") } },
+        dismissButton = { TextButton(onClick = { vm.sendRating(false) }) { Text("لا، بس سجّل إنها غلط") } },
+    )
+}
+
 @Composable
 fun NewsDialog(vm: AppViewModel) {
     val c = MaterialTheme.colorScheme
@@ -267,6 +310,14 @@ fun SettingsDialog(vm: AppViewModel) {
                     if (vm.prep.offlineDownloading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
                 }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.outline)
+                if (com.jaafer12.tarjoman.Telemetry.available) {
+                    SwitchRow(
+                        "ساعدنا نحسّن ترجمان",
+                        "مرة باليوم: كم مرة Gemini فشل وليش، وشنو تستخدم، وأعطال التطبيق. بدون كلامك ولا مفاتيحك ولا موقعك",
+                        vm.shareData, vm::changeShareData,
+                    )
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.outline)
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("الإصدار ${vm.version}", fontWeight = FontWeight.Bold)

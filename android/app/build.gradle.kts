@@ -17,6 +17,13 @@ val keystoreFile: File = rootProject.file("keystore.properties")
 val keyProps: Properties? = keystoreFile.takeIf { it.isFile }?.let { f -> Properties().apply { f.inputStream().use { load(it) } } }
 fun signingValue(prop: String, env: String): String? = keyProps?.getProperty(prop) ?: System.getenv(env)
 
+/*
+ * Firebase project for the opt-in feedback (see Telemetry.kt): read from app/google-services.json, which stays on the
+ * build PC (not in git). Without the file the app builds as before and sends nothing.
+ */
+val firebaseJson: String = file("google-services.json").takeIf { it.isFile }?.readText().orEmpty()
+fun firebaseValue(name: String): String = Regex("\"$name\"\\s*:\\s*\"([^\"]+)\"").find(firebaseJson)?.groupValues?.get(1).orEmpty()
+
 android {
     namespace = "com.jaafer12.tarjoman"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -28,6 +35,8 @@ android {
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = appVersionCode
         versionName = appVersionName
+        buildConfigField("String", "FB_PROJECT", "\"${firebaseValue("project_id")}\"")
+        buildConfigField("String", "FB_KEY", "\"${firebaseValue("current_key")}\"")
     }
 
     signingConfigs {

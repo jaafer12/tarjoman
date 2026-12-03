@@ -19,6 +19,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         CrashLog.install(this)
+        Telemetry.init(this) // before the screen: a crash already sent is not offered again
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent { TarjomanTheme { App(vm) } }

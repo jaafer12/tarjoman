@@ -7,3 +7,6 @@ keystore.properties
 *.keystore
 .idea/
 *.iml
+
+# Firebase client config: built locally, not published
+app/google-services.json

@@ -108,10 +108,11 @@ object GeminiLink {
     }
 
     /** A real request answered: Gemini works on this network. */
-    fun worked() { if (key() != null) set(State.OK) }
+    fun worked() { Telemetry.count("gemini_ok"); if (key() != null) set(State.OK) }
 
     /** A real request failed. A refusal of the location is final; anything else is checked before believing it. */
     fun failed(e: Throwable) {
+        Telemetry.geminiFailed(e)
         when {
             e is GeminiVoice.LocationException -> set(State.LOCATION)
             // a slow answer is not a blocked network, and a model can refuse a key the others accept

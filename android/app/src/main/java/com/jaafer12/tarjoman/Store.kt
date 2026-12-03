@@ -58,6 +58,10 @@ class Store(ctx: Context) {
         set(v) = p.edit().putString("elevenKey", v?.let(::cleanKey)).apply()
 
     var from: Lang get() = Lang.of(p.getString("from", "ar")); set(v) = p.edit().putString("from", v.code).apply()
+    /** Agreed to send anonymous counts and crash reports (see [Telemetry]); null until asked. */
+    var shareData: Boolean?
+        get() = when (p.getString("shareData", null)) { "yes" -> true; "no" -> false; else -> null }
+        set(v) = p.edit().putString("shareData", v?.let { if (it) "yes" else "no" }).apply()
     var lastSeenVersion: String? get() = p.getString("lastSeenVersion", null); set(v) = p.edit().putString("lastSeenVersion", v).apply()
 
     fun memo(from: Lang, text: String): String? = memo.getString(from.code + ":" + text, null)

@@ -515,6 +515,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             GeminiLink.recheck() // in case the network changed a moment ago
             return
         }
+        Telemetry.count("hands_free")
         startLive("hands", continuous = true)
     }
 
@@ -886,6 +887,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Opens a chat (the one in use if it is recent, otherwise a new one) and starts listening in [lang]. */
     fun startQuickMic(lang: Lang) {
+        Telemetry.count("quick_mic")
         quickMic = null
         val c = chats.current
         if (c == null || System.currentTimeMillis() - c.updated > 30 * 60_000L) {
@@ -1094,7 +1096,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A message picked from the search: the chat scrolls to it and lights it up. */
     var jumpTo by mutableStateOf<Long?>(null)
-    fun openAt(chatId: Long, ts: Long) { openChat(chatId); jumpTo = ts }
+    fun openAt(chatId: Long, ts: Long) { Telemetry.count("search_open"); openChat(chatId); jumpTo = ts }
+
+    // ---------- helping improve the app (see Telemetry) ----------
+    /** Ask once, after "what's new", whether the user agrees to send anonymous counts and crash reports. */
+    var askShare by mutableStateOf(Telemetry.available && store.shareData == null); private set
+    var shareData by mutableStateOf(store.shareData == true); private set
+    fun changeShareData(v: Boolean) {
+        store.shareData = v; shareData = v; askShare = false
+        Telemetry.changed(v)
+    }
+
+    /** The message whose translation the user just marked wrong: asked whether to send it. */
+    var rating by mutableStateOf<ChatMessage?>(null); private set
+    fun rate(m: ChatMessage, good: Boolean) {
+        if (good) { Telemetry.rate(m, good = true, send = false, topic = topicCode()); say("شكراً! 👍") }
+        else rating = m
+    }
+    fun sendRating(send: Boolean) {
+        val m = rating ?: return
+        rating = null
+        Telemetry.rate(m, good = false, send = send, topic = topicCode())
+        say(if (send) "وصلت، شكراً. راح نستفاد منها بتحسين الترجمة" else "تمام، انسجلت")
+    }
+    fun cancelRating() { rating = null }
+    private fun topicCode() = chats.current?.topic?.code.orEmpty()
 
     fun stopAll() { stopLive(); listener.cancel(); recJob?.cancel(); recorder?.stop(); listeningOwner = null; hearingOwner = null; micLevel = 0f; stopSpeaking() }
 

@@ -74,6 +74,7 @@ fun Context.copyText(text: String) {
 
 /** Sends [text] to WhatsApp (or WhatsApp Business); without either, the phone's share sheet opens. */
 fun Context.shareToWhatsApp(text: String) {
+    com.jaafer12.tarjoman.Telemetry.count("share_whatsapp")
     val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text)
     for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
         try { startActivity(android.content.Intent(send).setPackage(pkg)); return } catch (_: android.content.ActivityNotFoundException) {}
@@ -177,6 +178,8 @@ private fun Dialogs(vm: AppViewModel, withMic: WithMic) {
     if (vm.updates.showUpdate) UpdateDialog(vm)
     if (vm.note != null) NoteDialog(vm, withMic)
     vm.crashReport?.let { report -> if (!vm.updates.showNews) CrashDialog(report, vm) }
+    if (vm.askShare && !vm.updates.showNews && vm.crashReport == null) ShareDialog(vm)
+    if (vm.rating != null) RateDialog(vm)
 }
 
 @Composable

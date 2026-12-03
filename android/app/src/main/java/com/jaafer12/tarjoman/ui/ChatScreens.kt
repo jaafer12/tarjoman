@@ -34,6 +34,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,6 +78,7 @@ import com.jaafer12.tarjoman.GeminiLink
 import com.jaafer12.tarjoman.Lang
 import com.jaafer12.tarjoman.LiveInterpreter
 import com.jaafer12.tarjoman.PersianMoney
+import com.jaafer12.tarjoman.Telemetry
 import com.jaafer12.tarjoman.TextMatch
 import com.jaafer12.tarjoman.Topic
 import com.jaafer12.tarjoman.UNHEARD
@@ -645,7 +647,12 @@ private fun Bubble(vm: AppViewModel, chat: Chat, m: ChatMessage, draft: Boolean 
                         leadingIcon = { Icon(Ic.Heart, null, tint = Saffron) }, onClick = { menu = false; vm.politer(m) },
                     )
                 }
-                DropdownMenuItem(text = { Text(if (mine) "عدّل كلامي واكتبه من جديد" else "اكتب كلامه من جديد") }, leadingIcon = { Icon(Ic.Keyboard, null) }, onClick = { menu = false; onFix() })
+                DropdownMenuItem(text = { Text(if (mine) "عدّل كلامي واكتبه من جديد" else "اكتب كلامه من جديد") }, leadingIcon = { Icon(Ic.Keyboard, null) }, onClick = { menu = false; Telemetry.count("fix_by_hand"); onFix() })
+                if (Telemetry.available && m.heard != UNHEARD) {
+                    HorizontalDivider()
+                    DropdownMenuItem(text = { Text("👍  الترجمة صحيحة") }, onClick = { menu = false; vm.rate(m, good = true) })
+                    DropdownMenuItem(text = { Text("👎  الترجمة غلط") }, onClick = { menu = false; vm.rate(m, good = false) })
+                }
             }
         }
     }

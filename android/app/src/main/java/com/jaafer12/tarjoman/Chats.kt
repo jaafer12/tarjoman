@@ -111,6 +111,7 @@ class ChatBook(load: () -> String?, private val save: (String) -> Unit, private 
     fun add(from: Lang, heard: String, translation: String) {
         draft = null
         if (translation.isBlank()) return
+        Telemetry.count("turn_" + from.code)
         val id = currentId ?: create(Topic.NONE).id
         change(id, bump = true) { c ->
             val l = c.last
