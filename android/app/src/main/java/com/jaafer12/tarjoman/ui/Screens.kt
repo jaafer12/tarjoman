@@ -167,7 +167,7 @@ fun TranslateScreen(vm: AppViewModel, withMic: WithMic) {
                     val ready = vm.output.isNotEmpty() && err == null && !vm.provisional
                     if (ready) {
                         if (vm.from == Lang.AR) Saying(vm, vm.output, fontSize = 17)
-                        MoneyChips(if (vm.from == Lang.AR) vm.output else vm.input)
+                        MoneyChips(vm, if (vm.from == Lang.AR) vm.output else vm.input, arabic = if (vm.from == Lang.AR) "" else vm.output)
                     }
                     Button(
                         onClick = { if (speaking) vm.stopSpeaking() else vm.speak(vm.output, vm.from.other) },
@@ -366,6 +366,7 @@ fun PhrasesScreen(vm: AppViewModel) {
                 }
             }
         }
+        if (q.isEmpty()) item { PlacesBlock(vm) }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(PHRASES) { i, g -> Pill(g.title, selected = q.isEmpty() && i == cat) { cat = i; q = "" } }

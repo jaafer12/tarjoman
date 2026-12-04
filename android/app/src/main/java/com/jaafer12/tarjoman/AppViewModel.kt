@@ -33,7 +33,8 @@ private fun java.io.InputStream.readAtMost(limit: Int): ByteArray {
     return out.toByteArray()
 }
 
-data class ShowData(val text: String, val lang: Lang, val original: String = "")
+/** What the full screen shows: [title] replaces the language name on top ("می‌خوام برم به این آدرس"). */
+data class ShowData(val text: String, val lang: Lang, val original: String = "", val title: String = "")
 
 /** One half of the conversation screen: what its owner reads, in their language. */
 data class ConvSide(val caption: String = "", val text: String = "", val provisional: Boolean = false)
@@ -839,6 +840,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun phraseTap(p: Phrase) { show = ShowData(p.fa, Lang.FA, p.ar); speak(p.fa, Lang.FA) }
 
+    // ---------- prices: the figure big for the seller, and in dinar at the traveller's own rate ----------
+    var tomanPerDinar by mutableStateOf(store.tomanPerDinar); private set
+    /** From "100 ألف دينار = X تومان": the toman the traveller got for 100,000 dinar. */
+    fun changeRate(tomanFor100k: Long?) {
+        val r = tomanFor100k?.takeIf { it > 0 }?.let { it / 100_000.0 }
+        tomanPerDinar = r; store.tomanPerDinar = r
+    }
+    fun showMoney(a: PersianMoney.Amount) {
+        Telemetry.count("money_show")
+        show = ShowData(PersianMoney.persian(a), Lang.FA, PersianMoney.describe(a, tomanPerDinar), title = "قیمتش اینه؟")
+    }
+
+    // ---------- my places: the hotel and other addresses in Persian, for the taxi, without internet ----------
+    val places = androidx.compose.runtime.mutableStateListOf<Place>().apply { addAll(store.places) }
+    fun savePlace(p: Place) {
+        val i = places.indexOfFirst { it.id == p.id }
+        if (i >= 0) places[i] = p else places.add(0, p)
+        store.places = places.toList()
+    }
+    fun deletePlace(p: Place) { places.removeAll { it.id == p.id }; store.places = places.toList() }
+    fun showPlace(p: Place) {
+        Telemetry.count("place_show")
+        show = ShowData(p.fa, Lang.FA, listOf(p.name, p.note).filter { it.isNotBlank() }.joinToString(" · "), title = "می‌خوام برم به این آدرس 👇")
+        speak("می‌خوام برم به این آدرس: " + p.fa, Lang.FA)
+    }
+    /** Arabic written in the address box, in Persian (needs internet, or the offline pack). */
+    suspend fun toPersian(ar: String): String? = runCatching { translator.translate(ar, Lang.AR, smart = smartReady(), scene = "an address to show a taxi driver").text }.getOrNull()?.takeIf { it.isNotBlank() }
+
     fun quick(q: String) { changeFrom(Lang.AR); heardArabic(null); input = q; submit() }
 
     // ---------- settings ----------
@@ -1042,7 +1071,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteChat(id: Long) { if (chats.currentId == id) leaveChat(); chats.delete(id) }
 
     fun replayMessage(m: ChatMessage) = speak(m.translation, m.from.other)
-    fun showMessage(m: ChatMessage) { show = ShowData(m.translation, m.from.other, m.heard) }
+    fun showMessage(m: ChatMessage) { Telemetry.count("show_screen"); show = ShowData(m.translation, m.from.other, m.heard) }
     /** A chat message's translation as a voice message to send on WhatsApp. */
     fun noteFromMessage(m: ChatMessage) {
         stopAll(); noteJob?.cancel()

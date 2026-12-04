@@ -4,6 +4,9 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** A place the traveller saved to show a taxi driver: what he calls it, and the address in Persian. */
+data class Place(val name: String, val fa: String, val note: String = "", val id: Long = System.currentTimeMillis())
+
 data class HistoryItem(val src: String, val out: String, val from: Lang, val ts: Long, val fav: Boolean = false)
 
 /** Settings, history and a translation cache, kept in SharedPreferences. */
@@ -62,6 +65,18 @@ class Store(ctx: Context) {
     var shareData: Boolean?
         get() = when (p.getString("shareData", null)) { "yes" -> true; "no" -> false; else -> null }
         set(v) = p.edit().putString("shareData", v?.let { if (it) "yes" else "no" }).apply()
+    /** How many toman one Iraqi dinar buys, as the traveller exchanged it; null until set. Shows prices in dinar too. */
+    var tomanPerDinar: Double?
+        get() = p.getString("tomanPerDinar", null)?.toDoubleOrNull()?.takeIf { it > 0 }
+        set(v) = p.edit().putString("tomanPerDinar", v?.toString()).apply()
+
+    var places: List<Place>
+        get() = runCatching {
+            val a = JSONArray(p.getString("places", "[]"))
+            (0 until a.length()).map { a.getJSONObject(it) }.map { Place(it.optString("n"), it.optString("f"), it.optString("o"), it.optLong("id")) }
+        }.getOrDefault(emptyList())
+        set(v) = p.edit().putString("places", JSONArray().apply { v.forEach { put(JSONObject().put("n", it.name).put("f", it.fa).put("o", it.note).put("id", it.id)) } }.toString()).apply()
+
     var lastSeenVersion: String? get() = p.getString("lastSeenVersion", null); set(v) = p.edit().putString("lastSeenVersion", v).apply()
 
     fun memo(from: Lang, text: String): String? = memo.getString(from.code + ":" + text, null)

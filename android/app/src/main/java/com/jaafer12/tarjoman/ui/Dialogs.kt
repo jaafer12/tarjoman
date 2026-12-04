@@ -67,7 +67,7 @@ fun ShowDialog(data: ShowData, vm: AppViewModel) {
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                 ) {
                     Spacer(Modifier.height(40.dp))
-                    Text(data.lang.label, color = c.primary, fontWeight = FontWeight.ExtraBold)
+                    Text(data.title.ifEmpty { data.lang.label }, color = c.primary, fontWeight = FontWeight.ExtraBold, fontSize = if (data.title.isEmpty()) 14.sp else 22.sp, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(16.dp))
                     Text(
                         data.text, fontSize = if (data.text.length > 60) 34.sp else 46.sp, lineHeight = if (data.text.length > 60) 48.sp else 62.sp,
@@ -283,6 +283,8 @@ fun SettingsDialog(vm: AppViewModel) {
                 SwitchRow("نطق الترجمة تلقائياً", "بعد ما تخلص حچي، الترجمة تنقرى بصوت", vm.autoSpeak, vm::changeAutoSpeak)
                 SwitchRow("نطق أبطأ", "أوضح للي يسمع لأول مرة", vm.slow, vm::changeSlow)
                 SwitchRow("ترجمة فورية أثناء الكتابة", "بدون ما تضغط زر", vm.live, vm::changeLive)
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.outline)
+                RateSection(vm)
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.outline)
                 AiVoiceSection(vm)
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.outline)

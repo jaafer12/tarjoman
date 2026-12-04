@@ -401,7 +401,7 @@ fun ChatScreen(vm: AppViewModel, chat: Chat, withMic: WithMic) {
             Modifier.weight(1f).fillMaxWidth(), state = listState,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (chat.messages.isEmpty() && draft == null) item { ChatHint(chat) }
+            if (chat.messages.isEmpty() && draft == null) item { ChatHint(vm, chat) }
             items(rows(chat), key = { it.key }) { r ->
                 if (r.day != null) DaySeparator(r.day)
                 else r.message?.let { m ->
@@ -546,7 +546,7 @@ private fun ChatHeader(vm: AppViewModel, chat: Chat, withMic: WithMic) {
 }
 
 @Composable
-private fun ChatHint(chat: Chat) {
+private fun ChatHint(vm: AppViewModel, chat: Chat) {
     val c = MaterialTheme.colorScheme
     Surface(shape = RoundedCornerShape(16.dp), color = c.surface.copy(alpha = .9f), modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp, horizontal = 12.dp)) {
         Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -556,6 +556,11 @@ private fun ChatHint(chat: Chat) {
                 "الترجمة تنقرى بصوت للطرف الثاني وتنحفظ هنا. «بدون أزرار» فوق: حط الهاتف بينكم واحچوا.",
                 fontSize = 13.sp, color = c.onSurfaceVariant, textAlign = TextAlign.Center,
             )
+            // in a taxi: the saved addresses, one tap to show and read one to the driver
+            if (chat.topic == Topic.TAXI && vm.places.isNotEmpty()) {
+                Text("📍 ورّي السايق وين رايح:", fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                vm.places.take(4).forEach { p -> Pill(p.name.ifBlank { p.fa.take(24) }) { vm.showPlace(p) } }
+            }
         }
     }
 }
@@ -613,7 +618,8 @@ private fun Bubble(vm: AppViewModel, chat: Chat, m: ChatMessage, draft: Boolean 
                     if (!draft) {
                         // the Persian side: what the traveller says translated, or what the Iranian said
                         if (mine) Saying(vm, m.translation)
-                        MoneyChips(if (mine) m.translation else m.heard)
+                        // the Iranian's figure comes from his own Persian words; the Arabic translation is checked against it
+                        MoneyChips(vm, if (mine) m.translation else m.heard, arabic = if (mine) "" else m.translation)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
                         if (draft) Text("يترجم…", fontSize = 11.sp, color = c.onSurfaceVariant)
@@ -625,6 +631,10 @@ private fun Bubble(vm: AppViewModel, chat: Chat, m: ChatMessage, draft: Boolean 
                             }
                             Spacer(Modifier.width(6.dp))
                             Icon(Ic.Speaker, "اسمع", Modifier.size(15.dp), tint = if (isPlaying) (if (mine) c.primary else Saffron) else c.onSurfaceVariant.copy(alpha = .6f))
+                            // one tap: the translation fills the screen, to show it where the voice is not heard
+                            Box(Modifier.padding(start = 6.dp).size(30.dp).clip(CircleShape).clickable { vm.showMessage(m) }, contentAlignment = Alignment.Center) {
+                                Icon(Ic.Expand, "ورّي الشاشة", Modifier.size(18.dp), tint = if (mine) c.primary else Saffron)
+                            }
                             if (vm.history.isFav(m.heard, m.translation)) Icon(Ic.Star, null, Modifier.padding(start = 4.dp).size(14.dp), tint = Saffron)
                         }
                     }
@@ -672,17 +682,29 @@ fun Saying(vm: AppViewModel, fa: String, fontSize: Int = 15) {
     }
 }
 
-/** Prices in a Persian sentence as figures, with toman and rial told apart: what confuses visitors most. */
+/**
+ * Prices in a Persian sentence as figures, with toman and rial told apart (and in dinar at the traveller's rate):
+ * what confuses visitors most. A tap shows the figure big for the seller. With [arabic], the translation's own figure
+ * is checked against the Persian, and a different one is warned about.
+ */
 @Composable
-fun MoneyChips(fa: String) {
+fun MoneyChips(vm: AppViewModel, fa: String, arabic: String = "") {
     val amounts = remember(fa) { PersianMoney.find(fa).take(3) }
     if (amounts.isEmpty()) return
+    val wrong = remember(fa, arabic) { if (arabic.isBlank()) null else PersianMoney.mismatch(fa, arabic) }
     val c = MaterialTheme.colorScheme
     Column(Modifier.padding(top = 5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (wrong != null) Surface(shape = RoundedCornerShape(10.dp), color = c.errorContainer) {
+            Text(
+                "⚠️ انتبه للسعر: الترجمة تگول ${PersianMoney.arabic(wrong.second)}، بس هو گال ${PersianMoney.arabic(wrong.first.value)}" +
+                    when (wrong.first.unit) { PersianMoney.Unit.TOMAN -> " تومان"; PersianMoney.Unit.RIAL -> " ريال"; else -> "" },
+                Modifier.padding(horizontal = 8.dp, vertical = 4.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = c.onErrorContainer,
+            )
+        }
         amounts.forEach { a ->
-            Surface(shape = RoundedCornerShape(10.dp), color = if (isDark(c)) Color(0xFF1E3A2A) else Color(0xFFE3F4EA)) {
+            Surface(onClick = { vm.showMoney(a) }, shape = RoundedCornerShape(10.dp), color = if (isDark(c)) Color(0xFF1E3A2A) else Color(0xFFE3F4EA)) {
                 Text(
-                    "💰 " + PersianMoney.describe(a), Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    "💰 " + PersianMoney.describe(a, vm.tomanPerDinar), Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (isDark(c)) Color(0xFFB8E8C8) else Color(0xFF14532D),
                 )
             }
