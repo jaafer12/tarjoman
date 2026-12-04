@@ -69,6 +69,9 @@ class ChatBook(load: () -> String?, private val save: (String) -> Unit, private 
     var draft by mutableStateOf<ChatMessage?>(null)
     /** Whether the open chat is on screen; messages that arrive otherwise count as unread. */
     var visible = false
+    /** The face-to-face tab: its turns go into a chat of their own that stays closed, so the tab stays on screen. */
+    var background = false
+    var backgroundId by mutableStateOf<Long?>(null)
 
     init {
         runCatching { load()?.let { s -> JSONArray(s).let { a -> (0 until a.length()).forEach { chats.add(Chat.of(a.getJSONObject(it))) } } } }
@@ -78,14 +81,14 @@ class ChatBook(load: () -> String?, private val save: (String) -> Unit, private 
 
     val current: Chat? get() = currentId?.let { id -> chats.firstOrNull { it.id == id } }
 
-    fun create(topic: Topic, other: String = ""): Chat {
+    fun create(topic: Topic, other: String = "", open: Boolean = true): Chat {
         var id = now()
         while (chats.any { it.id == id }) id++
         val name = other.trim()
         val chat = Chat(id, topic, if (name.isEmpty()) topic.label else "${topic.label} · $name", name)
         chats.add(0, chat)
         while (chats.size > MAX_CHATS) chats.removeAt(chats.lastIndex)
-        currentId = id
+        if (open) currentId = id
         draft = null
         persist()
         return chat
@@ -112,20 +115,20 @@ class ChatBook(load: () -> String?, private val save: (String) -> Unit, private 
         draft = null
         if (translation.isBlank()) return
         Telemetry.count("turn_" + from.code)
-        val id = currentId ?: create(Topic.NONE).id
+        val id = currentId ?: (if (background) backgroundId?.takeIf { b -> chats.any { it.id == b } } ?: create(Topic.NONE, open = false).id.also { backgroundId = it; rename(it, FACE_TITLE) } else null) ?: create(Topic.NONE).id
         change(id, bump = true) { c ->
             val l = c.last
             if (l != null && l.from == from && l.heard == heard && l.translation == translation) c // the same turn reported twice
             else c.copy(
                 messages = (c.messages + ChatMessage(from, heard, translation, now())).takeLast(MAX_MESSAGES),
-                unread = if (visible) 0 else c.unread + 1,
+                unread = if (visible || id == backgroundId) 0 else c.unread + 1,
             )
         }
     }
 
     /** A turn heard again more exactly (and maybe its translation corrected): the newest matching message changes. */
     fun replace(from: Lang, oldHeard: String, oldTranslation: String, heard: String, translation: String) {
-        val id = currentId ?: return
+        val id = currentId ?: backgroundId?.takeIf { background } ?: return
         change(id) { c ->
             val i = c.messages.indexOfLast { it.from == from && it.heard == oldHeard && it.translation == oldTranslation }
             if (i < 0) c else c.copy(messages = c.messages.toMutableList().also { it[i] = it[i].copy(heard = heard, translation = translation) })
@@ -146,6 +149,7 @@ class ChatBook(load: () -> String?, private val save: (String) -> Unit, private 
 
     companion object {
         const val MAX_CHATS = 100
+        const val FACE_TITLE = "وجه لوجه"
         const val MAX_MESSAGES = 400
     }
 }

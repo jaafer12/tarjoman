@@ -85,6 +85,9 @@ fun Context.shareToWhatsApp(text: String) {
 /** Runs an action once the microphone permission is granted. */
 typealias WithMic = (() -> Unit) -> Unit
 
+/** The bottom tab of the split face-to-face screen, next to «ترجمة». */
+private const val FACE_TAB = 2
+
 @Composable
 fun App(vm: AppViewModel) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -131,10 +134,10 @@ fun App(vm: AppViewModel) {
     }
 
     Scaffold(
-        topBar = { TopBar(vm) },
+        topBar = { if (tab != FACE_TAB) TopBar(vm) },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                listOf("المحادثات" to Ic.Chat, "ترجمة" to Ic.Translate, "عبارات" to Ic.Book, "المحفوظة" to Ic.Star).forEachIndexed { i, (label, icon) ->
+                listOf("المحادثات" to Ic.Chat, "ترجمة" to Ic.Translate, "وجه لوجه" to Ic.Flip, "عبارات" to Ic.Book, "المحفوظة" to Ic.Star).forEachIndexed { i, (label, icon) ->
                     NavigationBarItem(
                         selected = tab == i,
                         onClick = { if (tab != i) { vm.stopAll(); tab = i } },
@@ -150,7 +153,7 @@ fun App(vm: AppViewModel) {
             }
         },
         snackbarHost = { SnackbarHost(snack) },
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = if (tab == FACE_TAB) Saffron else MaterialTheme.colorScheme.background, // the status bar takes the Persian half's colour
     ) { pad ->
         Column(Modifier.padding(pad).consumeWindowInsets(pad).imePadding().fillMaxSize()) {
             val up = vm.updates.update
@@ -159,7 +162,8 @@ fun App(vm: AppViewModel) {
                 when (tab) {
                     0 -> ChatListScreen(vm)
                     1 -> TranslateScreen(vm, withMic)
-                    2 -> PhrasesScreen(vm)
+                    FACE_TAB -> FaceToFaceScreen(vm, withMic)
+                    3 -> PhrasesScreen(vm)
                     else -> HistoryScreen(vm, startFav = true)
                 }
             }

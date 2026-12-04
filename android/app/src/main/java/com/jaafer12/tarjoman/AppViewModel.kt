@@ -341,8 +341,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- conversation ----------
-    var convAr by mutableStateOf(ConvSide("أنا · العربية", "اضغط المايك واحچي، والترجمة تنقرى بصوت فارسي للطرف الثاني")); private set
-    var convFa by mutableStateOf(ConvSide("طرف مقابل · فارسی", "سلام! برای صحبت، دکمه را بزنید")); private set
+    private val arHello = ConvSide("أنا · العربية", "اضغط المايك واحچي، والترجمة تنقرى بصوت فارسي للطرف الثاني")
+    private val faHello = ConvSide("طرف مقابل · فارسی", "سلام! برای صحبت، دکمه را بزنید")
+    var convAr by mutableStateOf(arHello); private set
+    var convFa by mutableStateOf(faHello); private set
     private var convJob: Job? = null
     private val lastSpoken = mutableMapOf<Lang, String>()
 
@@ -1068,6 +1070,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         stopAll()
         chats.current?.takeIf { it.messages.isEmpty() }?.let { chats.delete(it.id) } // opened and left without a word
         chats.close(); turns.clear(); replies = emptyList() }
+    // ---------- face to face: its own tab, the phone between two people ----------
+    /** The tab is on screen: what is said is saved to a chat of its own without leaving the tab. */
+    fun enterFace() { chats.background = true }
+    fun leaveFace() { stopAll(); chats.background = false }
+    /** A new conversation: the halves are cleared and the next turn starts another saved chat. */
+    fun freshFace() {
+        stopAll(); chats.backgroundId = null; turns.clear(); replies = emptyList(); canRedo = false
+        convAr = arHello; convFa = faHello; Telemetry.count("face_new")
+    }
+    val faceHasMessages: Boolean get() = chats.backgroundId?.let { id -> chats.chats.any { it.id == id && it.messages.isNotEmpty() } } == true
+    /** The written conversation, as bubbles; back returns to the tab. */
+    fun faceMessages() { chats.backgroundId?.let { openChat(it) } }
+
     fun deleteChat(id: Long) { if (chats.currentId == id) leaveChat(); chats.delete(id) }
 
     fun replayMessage(m: ChatMessage) = speak(m.translation, m.from.other)
