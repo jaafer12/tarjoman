@@ -321,6 +321,8 @@ fun SettingsDialog(vm: AppViewModel) {
                     )
                     HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.outline)
                 }
+                HelpSection()
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.outline)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("الإصدار ${vm.version}", fontWeight = FontWeight.Bold)
@@ -333,6 +335,35 @@ fun SettingsDialog(vm: AppViewModel) {
         },
         confirmButton = { TextButton(onClick = { vm.showSettings = false }) { Text("تم") } },
     )
+}
+
+const val TUTORIAL_URL = "https://www.tiktok.com/@jaafer.sabah8/video/7715384838865440020"
+const val CONTACT_URL = "https://www.tiktok.com/@jaafer.sabah8"
+
+/** Opens [url] in TikTok (or the browser), counted as [what]. */
+fun android.content.Context.openLink(url: String, what: String) {
+    com.jaafer12.tarjoman.Telemetry.count(what)
+    runCatching {
+        startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
+/** The how-to video and the developer's TikTok account, for questions and suggestions. */
+@Composable
+private fun HelpSection() {
+    val c = MaterialTheme.colorScheme
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    fun open(url: String, what: String) = ctx.openLink(url, what)
+    Text("شرح التطبيق والتواصل", fontWeight = FontWeight.Bold)
+    Text(
+        "فيديو يشرح شلون تستخدم ترجمان. ولأي سؤال أو مشكلة أو اقتراح، راسلني على تيك توك: ⁦@jaafer.sabah8⁩",
+        fontSize = 13.sp, color = c.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(6.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { open(TUTORIAL_URL, "open_tutorial") }) { Text("شوف الشرح") }
+        OutlinedButton(onClick = { open(CONTACT_URL, "open_contact") }) { Text("تواصل معي") }
+    }
 }
 
 /** The optional ElevenLabs Persian voice: a key field, or the key's state with a test and a remove button. */

@@ -220,6 +220,9 @@ private fun TopBar(vm: AppViewModel) {
                         onClick = { menu = false; if (vm.updates.update != null) vm.updates.showUpdate = true else vm.updates.checkUpdate(true) },
                     )
                     DropdownMenuItem(text = { Text("الإعدادات") }, leadingIcon = { Icon(Ic.Settings, null) }, onClick = { menu = false; vm.prep.refreshOffline(); vm.showSettings = true })
+                    val ctx = LocalContext.current
+                    DropdownMenuItem(text = { Text("شرح التطبيق (فيديو)") }, leadingIcon = { Icon(Ic.Play, null) }, onClick = { menu = false; ctx.openLink(TUTORIAL_URL, "open_tutorial") })
+                    DropdownMenuItem(text = { Text("تواصل معي") }, leadingIcon = { Icon(Ic.Chat, null) }, onClick = { menu = false; ctx.openLink(CONTACT_URL, "open_contact") })
                 }
             }
         }
