@@ -182,7 +182,7 @@ private fun Dialogs(vm: AppViewModel, withMic: WithMic) {
     if (vm.updates.showUpdate) UpdateDialog(vm)
     if (vm.note != null) NoteDialog(vm, withMic)
     vm.crashReport?.let { report -> if (!vm.updates.showNews) CrashDialog(report, vm) }
-    if (vm.askShare && !vm.updates.showNews && vm.crashReport == null) ShareDialog(vm)
+    if (vm.askTerms && !vm.updates.showNews && vm.crashReport == null) TermsDialog(vm)
     if (vm.rating != null) RateDialog(vm)
 }
 

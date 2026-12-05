@@ -18,11 +18,12 @@ import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
 /**
- * What users choose to share so the app can be improved, written to the developer's Firestore. Its rules only allow
- * adding these few record shapes: nobody can read them back through the app.
+ * What the app sends so it can be improved, written to the developer's Firestore. Its rules only allow adding these
+ * few record shapes: nobody can read them back through the app.
  *
- * Only when the user agreed ([Store.shareData]): daily counts (Gemini failures by kind, features used) and crash
- * reports (no key inside, see [CrashLog]). A sentence with its translation leaves only when the user taps 👎 and
+ * Part of the terms of use, sent once the user accepted them ([Store.termsAccepted]): daily counts (Gemini failures by
+ * kind, features used) with a random id made on this phone, so users can be counted without knowing who they are,
+ * and crash reports (no key inside, see [CrashLog]). A sentence with its translation leaves only when the user taps 👎 and
  * chooses to send it. Never keys, recordings, whole chats, names or location.
  *
  * Everything waits in an outbox on the phone and goes when there is internet: in Iran Google is filtered without a VPN.
@@ -46,11 +47,19 @@ object Telemetry {
                 .put("trace", str(trace.take(7000))))
             CrashLog.clear(c)
         }
+        count("open") // every day the app is used makes one record, even if nothing else was counted
         flush()
     }
 
     private fun prefs() = ctx?.getSharedPreferences("telemetry", Context.MODE_PRIVATE)
-    private fun agreed() = available && ctx?.let { Store(it).shareData } == true
+    private fun agreed() = available && ctx?.let { Store(it).termsAccepted } == true
+
+    /** A random id made once on this phone: tells one user from another, says nothing about who they are. */
+    private fun install(): String {
+        val p = prefs() ?: return ""
+        p.getString("install", null)?.let { return it }
+        return java.util.UUID.randomUUID().toString().also { p.edit().putString("install", it).apply() }
+    }
 
     /** One more use of something today (sent the next day, as one record per day). */
     fun count(name: String) {
@@ -93,10 +102,8 @@ object Telemetry {
         flush()
     }
 
-    /** The user just agreed or refused. */
-    fun changed(agree: Boolean) {
-        if (agree) flush() else prefs()?.edit()?.remove("counts")?.remove("day")?.apply()
-    }
+    /** The user just accepted the terms. */
+    fun accepted() { count("open"); flush() }
 
     /** Yesterday's (or older) counts become one record in the outbox. */
     private fun roll() {
@@ -110,6 +117,7 @@ object Telemetry {
         counts.keys().forEach { fields.put(it, JSONObject().put("integerValue", counts.optInt(it).toString())) }
         add("stats", JSONObject()
             .put("day", str(day))
+            .put("user", str(install()))
             .put("app", str(BuildConfig.VERSION_NAME))
             .put("android", JSONObject().put("integerValue", Build.VERSION.SDK_INT.toString()))
             .put("counts", JSONObject().put("mapValue", JSONObject().put("fields", fields))))

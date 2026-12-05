@@ -61,10 +61,13 @@ class Store(ctx: Context) {
         set(v) = p.edit().putString("elevenKey", v?.let(::cleanKey)).apply()
 
     var from: Lang get() = Lang.of(p.getString("from", "ar")); set(v) = p.edit().putString("from", v.code).apply()
-    /** Agreed to send anonymous counts and crash reports (see [Telemetry]); null until asked. */
-    var shareData: Boolean?
-        get() = when (p.getString("shareData", null)) { "yes" -> true; "no" -> false; else -> null }
-        set(v) = p.edit().putString("shareData", v?.let { if (it) "yes" else "no" }).apply()
+    /**
+     * Accepted the terms of use, which include the anonymous counts and crash reports (see [Telemetry]). Asked once,
+     * again for those who had answered the old optional question.
+     */
+    var termsAccepted: Boolean
+        get() = p.getBoolean("terms1", false)
+        set(v) = p.edit().putBoolean("terms1", v).apply()
     /** How many toman one Iraqi dinar buys, as the traveller exchanged it; null until set. Shows prices in dinar too. */
     var tomanPerDinar: Double?
         get() = p.getString("tomanPerDinar", null)?.toDoubleOrNull()?.takeIf { it > 0 }

@@ -1143,12 +1143,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openAt(chatId: Long, ts: Long) { Telemetry.count("search_open"); openChat(chatId); jumpTo = ts }
 
     // ---------- helping improve the app (see Telemetry) ----------
-    /** Ask once, after "what's new", whether the user agrees to send anonymous counts and crash reports. */
-    var askShare by mutableStateOf(Telemetry.available && store.shareData == null); private set
-    var shareData by mutableStateOf(store.shareData == true); private set
-    fun changeShareData(v: Boolean) {
-        store.shareData = v; shareData = v; askShare = false
-        Telemetry.changed(v)
+    /** The terms of use, shown once after "what's new": anonymous counts and crash reports are part of them. */
+    var askTerms by mutableStateOf(Telemetry.available && !store.termsAccepted); private set
+    fun acceptTerms() {
+        store.termsAccepted = true; askTerms = false
+        Telemetry.accepted()
     }
 
     /** The message whose translation the user just marked wrong: asked whether to send it. */

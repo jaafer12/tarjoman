@@ -197,23 +197,24 @@ fun CrashDialog(report: String, vm: AppViewModel) {
     )
 }
 
-/** Asked once: send anonymous counts and crash reports to help improve the app. */
+/** Shown once: the terms of use, which include the anonymous counts and crash reports. */
 @Composable
-fun ShareDialog(vm: AppViewModel) {
+fun TermsDialog(vm: AppViewModel) {
     AlertDialog(
-        onDismissRequest = {}, // a choice is needed: closing it by mistake would ask again next time
-        title = { Text("تساعدنا نحسّن ترجمان؟") },
+        onDismissRequest = {}, // the app is used only after accepting
+        title = { Text("شروط استخدام ترجمان") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("نرسل مرة باليوم أرقام بس: كم مرة Gemini فشل وليش، وشنو الأشياء اللي تستخدمها، وإذا التطبيق توقف وين صار الخطأ.")
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("حتى نحسّن الترجمة ونصلّح الأخطاء، التطبيق يرسل مرة باليوم أرقام بدون اسمك:")
+                Text("• شگد استخدمت كل ميزة، وكم مرة Gemini فشل وليش.\n• رقم عشوائي ينصنع بتلفونك، حتى نعرف عدد المستخدمين بدون ما نعرف منو انت.\n• نوع التلفون ونسخة أندرويد، وإذا التطبيق توقف وين صار الخطأ.")
                 Text(
-                    "ما نرسل كلامك ولا تسجيلاتك ولا مفاتيحك ولا موقعك. تگدر تطفيها بأي وقت من الإعدادات.",
+                    "ما نرسل كلامك ولا تسجيلاتك ولا مفاتيحك ولا موقعك ولا رقمك. الجملة اللي تقيّمها 👎 ما تنرسل إلا إذا انت اخترت ترسلها.",
                     fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Text("هذا جزء من شروط استخدام التطبيق. باستخدامك ترجمان انت موافق عليه.", fontWeight = FontWeight.Bold)
             }
         },
-        confirmButton = { Button(onClick = { vm.changeShareData(true) }) { Text("موافق") } },
-        dismissButton = { TextButton(onClick = { vm.changeShareData(false) }) { Text("لا، شكراً") } },
+        confirmButton = { Button(onClick = vm::acceptTerms) { Text("أوافق") } },
     )
 }
 
@@ -313,10 +314,10 @@ fun SettingsDialog(vm: AppViewModel) {
                 }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.outline)
                 if (com.jaafer12.tarjoman.Telemetry.available) {
-                    SwitchRow(
-                        "ساعدنا نحسّن ترجمان",
-                        "مرة باليوم: كم مرة Gemini فشل وليش، وشنو تستخدم، وأعطال التطبيق. بدون كلامك ولا مفاتيحك ولا موقعك",
-                        vm.shareData, vm::changeShareData,
+                    Text("شروط الاستخدام", fontWeight = FontWeight.Bold)
+                    Text(
+                        "التطبيق يرسل مرة باليوم أرقام بدون اسمك: شنو تستخدم، وأخطاء Gemini، وأعطال التطبيق، ورقم عشوائي حتى ينعرف عدد المستخدمين. بدون كلامك ولا مفاتيحك ولا موقعك",
+                        fontSize = 13.sp, color = c.onSurfaceVariant,
                     )
                     HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.outline)
                 }
