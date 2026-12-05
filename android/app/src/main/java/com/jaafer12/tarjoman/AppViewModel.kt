@@ -359,10 +359,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         lastSpoken[lang.other] = t
         history.add(heard, t, lang)
         chats.add(lang, heard, t)
-        if (!spoken) speak(t, lang.other) // the other person always hears it
+        if (!spoken) speak(t, lang.other) { yourTurn(lang.other) } // the other person always hears it
+        else yourTurn(lang.other)
     }
 
     fun convMic(lang: Lang) {
+        faceTurn = null
         val owner = "conv-" + lang.code
         if (liveOwner == owner) { interp?.endTurn(); return }
         if (liveOwner != null) { stopLive(); return }
@@ -407,7 +409,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 history.add(text, r.text, lang)
                 chats.add(lang, text, r.text)
                 if (lang == Lang.FA) loadReplies()
-                speak(r.text, other) // the other person always hears it
+                speak(r.text, other) { yourTurn(other) } // the other person always hears it
             }
         } catch (e: CancellationException) {
             throw e
@@ -824,10 +826,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun dismissReplies() { repliesJob?.cancel(); replies = emptyList() }
 
     // ---------- speech out ----------
-    fun speak(text: String, lang: Lang) {
+    fun speak(text: String, lang: Lang, after: (() -> Unit)? = null) {
         speakJob?.cancel()
         speakJob = viewModelScope.launch {
             val ok = speaker.speak(text, lang)
+            after?.invoke()
             if (!ok) say(
                 when {
                     lang == Lang.FA && store.geminiKey == null && store.elevenKey == null -> "حتى تسمع صوت فارسي، أضف مفتاح Gemini من الإعدادات"
@@ -1072,12 +1075,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         chats.close(); turns.clear(); replies = emptyList() }
     // ---------- face to face: its own tab, the phone between two people ----------
     /** The tab is on screen: what is said is saved to a chat of its own without leaving the tab. */
-    fun enterFace() { chats.background = true }
-    fun leaveFace() { stopAll(); chats.background = false }
+    fun enterFace() { chats.background = true; inFace = true }
+    fun leaveFace() { stopAll(); chats.background = false; inFace = false; faceTurn = null }
+    private var inFace = false
+    /** Face to face: whose turn it is to answer, lit up on their half once the translation was read out to them. */
+    var faceTurn by mutableStateOf<Lang?>(null); private set
+    private fun yourTurn(l: Lang) {
+        if (!inFace) return
+        faceTurn = l
+        cues.turn()
+    }
     /** A new conversation: the halves are cleared and the next turn starts another saved chat. */
     fun freshFace() {
         stopAll(); chats.backgroundId = null; turns.clear(); replies = emptyList(); canRedo = false
-        convAr = arHello; convFa = faHello; Telemetry.count("face_new")
+        convAr = arHello; convFa = faHello; faceTurn = null; Telemetry.count("face_new")
     }
     val faceHasMessages: Boolean get() = chats.backgroundId?.let { id -> chats.chats.any { it.id == id && it.messages.isNotEmpty() } } == true
     /** The written conversation, as bubbles; back returns to the tab. */

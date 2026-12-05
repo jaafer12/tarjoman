@@ -25,9 +25,12 @@ class Cues(ctx: Context) {
     /** Stopped listening: two beeps and two taps, so it is clearly different. */
     fun ended() = play(ToneGenerator.TONE_PROP_BEEP2, 400, longArrayOf(0, 60, 120, 60))
 
-    private fun play(tone: Int, ms: Int, vibration: LongArray) {
+    /** Face to face: the translation was read out, now the other person answers. A longer double buzz, no beep. */
+    fun turn() = play(null, 0, longArrayOf(0, 90, 110, 90))
+
+    private fun play(tone: Int?, ms: Int, vibration: LongArray) {
         // Some phones refuse a tone generator when their audio is busy: then only the vibration.
-        runCatching {
+        if (tone != null) runCatching {
             val t = tones ?: ToneGenerator(AudioManager.STREAM_MUSIC, 45).also { tones = it }
             t.startTone(tone, ms)
         }

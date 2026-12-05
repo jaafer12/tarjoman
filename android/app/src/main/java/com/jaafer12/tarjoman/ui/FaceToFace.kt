@@ -6,6 +6,12 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,6 +75,9 @@ private val Night = Color(0xFF15181B)
 @Composable
 fun FaceToFaceScreen(vm: AppViewModel, withMic: WithMic) {
     DisposableEffect(Unit) { vm.enterFace(); onDispose { vm.leaveFace() } }
+    // the phone lies on a table between two people: the screen stays on (the app is portrait only, so it never turns)
+    val view = LocalView.current
+    DisposableEffect(view) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
     Column(Modifier.fillMaxSize().background(Night)) {
         FaceHalf(vm, Lang.FA, vm.convFa, withMic, Modifier.weight(1f).rotate(180f))
         FaceBar(vm)
@@ -122,35 +131,33 @@ private fun FaceHalf(vm: AppViewModel, lang: Lang, side: ConvSide, withMic: With
     val owner = "conv-" + lang.code
     val listening = vm.listeningOwner == owner || vm.liveOwner == owner
     val busy = vm.hearingOwner == owner
+    val myTurn = vm.faceTurn == lang && !listening && !busy
     var typing by rememberSaveable { mutableStateOf(false) }
     var text by rememberSaveable { mutableStateOf("") }
 
+    val t = rememberInfiniteTransition(label = "turn")
+    val edge by t.animateFloat(.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "e")
     Column(
-        modifier.fillMaxWidth().background(bg).padding(horizontal = 18.dp, vertical = 12.dp),
+        modifier.fillMaxWidth().background(bg)
+            .then(if (myTurn) Modifier.border(5.dp, Color.White.copy(alpha = edge)) else Modifier)
+            .padding(horizontal = 18.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // the far edge of this half: which language it is
         Surface(shape = RoundedCornerShape(50), color = ink.copy(alpha = .14f), contentColor = ink) {
             Text(if (fa) "فارسی" else "العربية", Modifier.padding(horizontal = 14.dp, vertical = 5.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
-        // what was said, big
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                val caption = when {
-                    busy -> if (fa) "ترجمه…" else "يترجم…"
-                    listening && vm.liveState == LiveInterpreter.State.CONNECTING -> "…"
-                    listening -> if (fa) "گوش می‌دهم… صحبت کنید" else "أسمعك… احچي"
-                    else -> side.caption
-                }
-                if (caption.isNotBlank()) Text(caption, fontSize = 13.sp, color = ink.copy(alpha = .75f), textAlign = TextAlign.Center)
-                Text(
-                    side.text,
-                    Modifier.alpha(if (side.provisional) .6f else 1f).padding(top = 4.dp),
-                    fontSize = when { side.text.length < 60 -> 30.sp; side.text.length < 140 -> 24.sp; else -> 20.sp },
-                    lineHeight = when { side.text.length < 60 -> 42.sp; side.text.length < 140 -> 34.sp; else -> 29.sp },
-                    fontWeight = FontWeight.Bold, color = ink, textAlign = TextAlign.Center,
-                )
-            }
+        // what was said, as big as the half allows
+        val caption = when {
+            busy -> if (fa) "ترجمه…" else "يترجم…"
+            listening && vm.liveState == LiveInterpreter.State.CONNECTING -> "…"
+            listening -> if (fa) "گوش می‌دهم… صحبت کنید" else "أسمعك… احچي"
+            else -> side.caption
+        }
+        if (caption.isNotBlank()) Text(caption, Modifier.padding(top = 6.dp), fontSize = 13.sp, color = ink.copy(alpha = .75f), textAlign = TextAlign.Center)
+        FitText(side.text, ink, Modifier.weight(1f).fillMaxWidth().padding(vertical = 6.dp).alpha(if (side.provisional) .6f else 1f))
+        if (myTurn) Surface(shape = RoundedCornerShape(50), color = Color.White, contentColor = if (fa) SaffronInk else Firuzeh, modifier = Modifier.padding(bottom = 6.dp)) {
+            Text(if (fa) "نوبت شماست، صحبت کنید" else "دورك، احچي", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
         if (!fa) {
             if (vm.replies.isNotEmpty()) Box(Modifier.padding(bottom = 6.dp)) { QuickReplies(vm, compact = true) }
@@ -169,6 +176,32 @@ private fun FaceHalf(vm: AppViewModel, lang: Lang, side: ConvSide, withMic: With
         }
     }
 }
+
+/**
+ * The words at the biggest size that still fits the space, from 16 to 46 sp: a short "سلام" is large, a long
+ * sentence gets smaller instead of running off the half. Past the smallest size it scrolls.
+ */
+@Composable
+private fun FitText(text: String, color: Color, modifier: Modifier) {
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val w = constraints.maxWidth
+        val h = constraints.maxHeight
+        val size = remember(text, w, h) {
+            if (text.isBlank() || w <= 0 || h <= 0 || h == Constraints.Infinity) return@remember 24f
+            var lo = 16f; var hi = 46f
+            repeat(10) {
+                val mid = (lo + hi) / 2
+                val r = measurer.measure(text, fitStyle(mid), constraints = Constraints(maxWidth = w))
+                if (r.size.height <= h) lo = mid else hi = mid
+            }
+            lo
+        }
+        Text(text, Modifier.verticalScroll(rememberScrollState()), style = fitStyle(size), color = color)
+    }
+}
+
+private fun fitStyle(size: Float) = TextStyle(fontSize = size.sp, lineHeight = (size * 1.35f).sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
 
 @Composable
 private fun FaceField(lang: Lang, text: String, onText: (String) -> Unit, onSend: () -> Unit) {
