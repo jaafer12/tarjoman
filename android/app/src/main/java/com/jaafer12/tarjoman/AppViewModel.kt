@@ -506,13 +506,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Face to face, one person's button: the language to translate into, so Live Translate can be used.
-     * Only Persian → Arabic: its Persian (Iraqi Arabic → Persian) was reported wrong after 2.9.4,
-     * so the Iraqi's button keeps the older live model, which hears the Iraqi dialect better.
+     * Off (null) for now. Tested 2026-12-07 on 9 clips with the app's own setups: Live Translate got 3 of 6
+     * Iraqi → Persian right (التكسي وكف → "the weather hurts", الجامع → university) and dropped the pharmacy
+     * from a Persian sentence; gemini-3.1-flash-live-preview got all 9. Its Persian was also reported wrong
+     * by a user after 2.9.4. To turn it back on (once it hears Iraqi dialect better): inFace and "conv-ar" → FA, "conv-fa" → AR.
      */
-    private fun faceTarget(owner: String): Lang? = if (!inFace) null else when (owner) {
-        "conv-fa" -> Lang.AR
-        else -> null
-    }
+    @Suppress("UNUSED_PARAMETER")
+    private fun faceTarget(owner: String): Lang? = null
 
     /** Hands-free conversation: put the phone between you; it hears who speaks, translates and listens again. */
     fun toggleHandsFree() {
