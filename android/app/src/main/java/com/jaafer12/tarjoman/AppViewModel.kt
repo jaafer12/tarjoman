@@ -504,9 +504,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopLive() { interp?.stop() }
 
-    /** Face to face, one person's button: the language to translate into, so Live Translate can be used. */
+    /**
+     * Face to face, one person's button: the language to translate into, so Live Translate can be used.
+     * Only Persian → Arabic: its Persian (Iraqi Arabic → Persian) was reported wrong after 2.9.4,
+     * so the Iraqi's button keeps the older live model, which hears the Iraqi dialect better.
+     */
     private fun faceTarget(owner: String): Lang? = if (!inFace) null else when (owner) {
-        "conv-ar" -> Lang.FA
         "conv-fa" -> Lang.AR
         else -> null
     }
