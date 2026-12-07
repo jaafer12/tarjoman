@@ -48,7 +48,17 @@ class LiveInterpreter(
     private val events: Events,
     /** True while the app plays other audio (quick replies), so the mic does not translate it back. */
     private val externalSpeaking: () -> Boolean = { false },
+    /**
+     * One turn whose direction is known (face to face: whose button was pressed): the language to translate into.
+     * Then Gemini Live Translate is tried first, the model made for interpreting, and the usual live models after it.
+     */
+    private val target: Lang? = null,
 ) {
+    /** The models to try, best first. */
+    private val models = if (target != null && !continuous) listOf(TRANSLATE_MODEL) + MODELS else MODELS
+    /** The current model is Live Translate: it speaks while the person is still talking and sends no "turn complete". */
+    private val translating get() = models[modelIndex] == TRANSLATE_MODEL
+
     interface Events {
         fun onState(state: State) {}
         fun onLevel(level: Float) {}
@@ -125,8 +135,11 @@ class LiveInterpreter(
 
     // ---------------- connection ----------------
 
+    private fun dbg(m: String) { if (BuildConfig.DEBUG) android.util.Log.d("LiveInterp", m) }
+
     private fun connect() {
         ready = false
+        dbg("connect " + models[modelIndex])
         // Debug builds only: a "live_block" file in the cache simulates a network that stalls the connection.
         val blocked = BuildConfig.DEBUG && (java.io.File(ctx.cacheDir, "live_block").isFile || GeminiLink.testBlocked)
         // Debug builds only: "live_slow" makes connecting take 3 s more, like a slow VPN.
@@ -170,17 +183,24 @@ class LiveInterpreter(
     }
 
     private fun dropped(code: Int, reason: String) {
+        dbg("dropped $code $reason")
         if (!active) return
         ready = false
         when {
             // the key is fine, only this model has no free tier on its project: the next model may have one
-            reason.contains("free tier", true) && !gotAnything && modelIndex < MODELS.lastIndex -> { modelIndex++; connect() }
+            reason.contains("free tier", true) && !gotAnything && modelIndex < models.lastIndex -> { modelIndex++; connect() }
             reason.contains("free tier", true) -> close("الترجمة الفورية ما تشتغل بهذا المفتاح المجاني. استخدم زر المايك العادي")
             code == 401 || code == 403 || reason.contains("API key", true) -> {
                 GeminiLink.failed(GeminiVoice.KeyException())
                 close("مفتاح Gemini غلط أو مو مفعّل")
             }
             reason.contains("prepayment", true) || reason.contains("credits are depleted", true) -> close(NO_CREDIT)
+            // Live Translate refused for any other reason (its own quota, a setting it does not take, not on this key):
+            // the usual live model may still answer. Iran's blocked location and a wrong key are handled above.
+            translating && !gotAnything && !reason.contains("location", true) -> {
+                Telemetry.count("live_translate_fallback")
+                modelIndex++; connect()
+            }
             reason.contains("quota", true) || reason.contains("exhausted", true) || code == 429 -> close("خلصت الحصة المجانية هسه، جرّب بعد شوية")
             // the newest model may be missing on some keys: try the next one before giving up
             // Google refuses Iran's internet: no other model or retry helps, only a VPN
@@ -188,7 +208,7 @@ class LiveInterpreter(
                 GeminiLink.failed(GeminiVoice.LocationException())
                 close(GEMINI_LOCATION)
             }
-            !gotAnything && modelIndex < MODELS.lastIndex && (code == 1008 || reason.contains("model", true) || reason.contains("not found", true)) -> {
+            !gotAnything && modelIndex < models.lastIndex && (code == 1008 || reason.contains("model", true) || reason.contains("not found", true)) -> {
                 modelIndex++; connect()
             }
             !ctx.isOnline() -> close("ماكو إنترنت")
@@ -215,8 +235,9 @@ class LiveInterpreter(
 
     private fun setup(): String {
         val voice = if (store.maleVoice) "Charon" else "Kore"
+        if (translating && target != null) return translateSetup(target, voice)
         val s = JSONObject()
-            .put("model", "models/" + MODELS[modelIndex])
+            .put("model", "models/" + models[modelIndex])
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt(store.names)))))
             // Only Arabic and Persian are spoken here. Without saying so, the transcription often heard Iraqi
             // dialect as English, Turkish or Spanish ("This means drop off.", "Es mi jefa."), and the
@@ -237,11 +258,58 @@ class LiveInterpreter(
         return JSONObject().put("setup", s).toString()
     }
 
+    /**
+     * Tested (6 clips, Iraqi and Tehran Persian): without the instruction its Arabic came out Egyptian ("ده بكام؟ أنا عايز اتنين")
+     * and an Iraqi price became toman; with it, "أريد اثنين" and dinar. All 12 sessions answered on free keys on a day
+     * the accurate hearing model was busy every time, and the translation ended ~1.7 s after the speaker stopped.
+     */
+    private fun translateSetup(to: Lang, voice: String): String {
+        val rule = if (to == Lang.AR)
+            "Translate into Iraqi Arabic (Baghdadi dialect), the way people speak in Iraq. Use Iraqi words, not Egyptian or formal Arabic."
+        else
+            "Translate into natural everyday spoken Tehran Persian."
+        val names = store.names
+        val text = rule + " Keep names as names and numbers exactly as said. Never add or change a currency." +
+            (if (names.isNotEmpty()) " Names the traveller uses: " + names.joinToString("، ") + "." else "")
+        val s = JSONObject()
+            .put("model", "models/$TRANSLATE_MODEL")
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", text))))
+            .put("inputAudioTranscription", JSONObject().put("languageCodes", JSONArray().put(to.other.code)))
+            .put("outputAudioTranscription", JSONObject())
+            .put(
+                "generationConfig",
+                JSONObject().put("responseModalities", JSONArray().put("AUDIO"))
+                    .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice))))
+                    // false: speech already in the target language (its own voice coming back into the mic) stays silent
+                    .put("translationConfig", JSONObject().put("targetLanguageCode", to.code).put("echoTargetLanguage", false)),
+            )
+        return JSONObject().put("setup", s).toString()
+    }
+
+    /** Live Translate: when the last words or audio came from the server, to tell when the turn is over. */
+    @Volatile private var lastReplyAt = 0L
+    @Volatile private var quietFrom = 0L
+
+    /** Live Translate never says "turn complete": the turn ends once the person is quiet and nothing more comes back. */
+    private fun watchTranslateEnd() {
+        main.postDelayed(object : Runnable {
+            override fun run() {
+                if (!active || !translating) return
+                val now = SystemClock.uptimeMillis()
+                val spoke = synchronized(lock) { heard.isNotEmpty() || said.isNotEmpty() }
+                val quiet = !micOn || (quietFrom > 0 && now - quietFrom > TRANSLATE_QUIET_MS)
+                if (spoke && quiet && now - lastReplyAt > TRANSLATE_QUIET_MS && now >= playEndAt && finishing == null) scheduleFinish()
+                else main.postDelayed(this, 250)
+            }
+        }, 250)
+    }
+
     private fun handle(text: String) {
         val d = runCatching { JSONObject(text) }.getOrNull() ?: return
         if (d.has("setupComplete")) {
             ready = true; gotAnything = true; reconnects = 0
             GeminiLink.worked()
+            if (translating) { Telemetry.count("live_translate"); watchTranslateEnd() }
             ui { events.onState(State.LISTENING) }
             return
         }
@@ -255,11 +323,18 @@ class LiveInterpreter(
             sc.optJSONObject("inputTranscription")?.optString("text")?.let { if (it.isNotEmpty()) { heard.append(it); changed = true } }
             sc.optJSONObject("outputTranscription")?.optString("text")?.let { if (it.isNotEmpty()) { said.append(it); changed = true } }
         }
+        // Live Translate keeps sending empty transcripts and silent audio every second while the session is open:
+        // only real words or sound count as "still translating" (seen on the emulator: the turn never ended).
+        if (changed) lastReplyAt = SystemClock.uptimeMillis()
         sc.optJSONObject("modelTurn")?.optJSONArray("parts")?.let { parts ->
             for (i in 0 until parts.length()) {
                 val data = parts.getJSONObject(i).optJSONObject("inlineData")?.optString("data") ?: continue
                 val pcm = Base64.decode(data, Base64.DEFAULT)
                 if (pcm.isEmpty()) continue
+                if (translating) {
+                    if (silent(pcm)) { heardBytes.addAndGet(pcm.size.toLong()); continue } // paid for, but nothing to play
+                    lastReplyAt = SystemClock.uptimeMillis()
+                }
                 val now = SystemClock.uptimeMillis()
                 playEndAt = maxOf(playEndAt, now) + pcm.size * 1000L / (OUT_RATE * 2)
                 heardBytes.addAndGet(pcm.size.toLong())
@@ -275,6 +350,18 @@ class LiveInterpreter(
         if (sc.optBoolean("turnComplete")) scheduleFinish()
     }
 
+    /** Audio with nothing in it: Live Translate streams silence between sentences. */
+    private fun silent(pcm: ByteArray): Boolean {
+        var peak = 0
+        var i = 0
+        while (i + 1 < pcm.size) {
+            val v = kotlin.math.abs(((pcm[i].toInt() and 0xff) or (pcm[i + 1].toInt() shl 8)).toShort().toInt())
+            if (v > peak) peak = v
+            i += 2
+        }
+        return peak < 300
+    }
+
     /** Waits for the spoken translation to finish (and late transcript pieces), then reports the turn. */
     private fun scheduleFinish() {
         main.post {
@@ -288,7 +375,7 @@ class LiveInterpreter(
     /** Audio sent to and received from Gemini since the last count, for [Usage]. */
     private val sentBytes = java.util.concurrent.atomic.AtomicLong()
     private val heardBytes = java.util.concurrent.atomic.AtomicLong()
-    private fun countUsage() = Usage.live(sentBytes.getAndSet(0) / (IN_RATE * 2.0), heardBytes.getAndSet(0) / (OUT_RATE * 2.0))
+    private fun countUsage() = Usage.live(sentBytes.getAndSet(0) / (IN_RATE * 2.0), heardBytes.getAndSet(0) / (OUT_RATE * 2.0), translate = translating)
 
     private fun finishTurn() {
         countUsage()
@@ -303,7 +390,7 @@ class LiveInterpreter(
             turnAudio.reset()
         }
         if (s.isNotEmpty()) {
-            val from = spokenLang(h, s)
+            val from = if (translating && target != null) target.other else spokenLang(h, s)
             events.onTurn(h, if (from == Lang.FA) toArabicLetters(s) else s, from, wav)
         }
         when {
@@ -315,6 +402,7 @@ class LiveInterpreter(
     }
 
     private fun close(error: String?, connectFailure: String? = null) {
+        dbg("close $error $connectFailure")
         if (!active) return
         active = false
         ready = false
@@ -380,7 +468,9 @@ class LiveInterpreter(
                 val rms = sqrt(sum / n)
                 val now = SystemClock.uptimeMillis()
                 // Half-duplex: while a translation plays, send silence so it is not translated back.
-                val muted = !micOn || now < playEndAt + 350 || now < muteUntil || externalSpeaking()
+                // Not with Live Translate: it speaks while the person is still talking, and muting then lost their next words.
+                // Its own voice coming back is in the target language, which it does not repeat.
+                val muted = !micOn || (!translating && now < playEndAt + 350) || now < muteUntil || externalSpeaking()
                 ui { events.onLevel(if (muted) 0f else (rms / 6000).toFloat().coerceIn(0f, 1f)) }
                 val out = (if (muted) zero else bytes).copyOf(n * 2)
                 // People start talking the moment they tap: keep what they say while connecting, send it once ready.
@@ -412,7 +502,7 @@ class LiveInterpreter(
                     }
                 }
                 // One-turn mode gives up when nobody speaks.
-                if (rms > 700) quietSince = now
+                if (rms > 700) { quietSince = now; quietFrom = 0L } else if (quietFrom == 0L) quietFrom = now
                 if (!continuous && micOn && heard.isEmpty() && now - quietSince > 8000 && now - startedAt > 8000) {
                     close(NOTHING_HEARD)
                 }
@@ -461,6 +551,10 @@ class LiveInterpreter(
     companion object {
         /** Best first. 3.1 Flash Live heard Iraqi best in tests (3.8 Live mis-heard short Iraqi questions). */
         val MODELS = listOf("gemini-3.1-flash-live-preview", "gemini-3.8-live")
+        /** Made for interpreting; needs the target language, so only for turns whose direction is known. */
+        const val TRANSLATE_MODEL = "gemini-4-live-translate"
+        /** Quiet this long, with nothing new from the server, ends a Live Translate turn. */
+        const val TRANSLATE_QUIET_MS = 1500L
         const val IN_RATE = 16000
         const val OUT_RATE = 24000
 

@@ -97,9 +97,13 @@ object Usage {
         update { if (model.contains("tts")) it.copy(voice = it.voice + 1, voiceUsd = it.voiceUsd + c) else it.copy(text = it.text + 1, textUsd = it.textUsd + c) }
     }
 
-    fun live(inSec: Double, outSec: Double) {
+    /** Live Translate: $3.50 / $21 per million audio tokens, 25 tokens a second = about $0.005 and $0.032 a minute. */
+    fun liveTranslateCost(inSec: Double, outSec: Double) = inSec / 60 * 0.00525 + outSec / 60 * 0.0315
+
+    fun live(inSec: Double, outSec: Double, translate: Boolean = false) {
         if (inSec <= 0 && outSec <= 0) return
-        update { it.copy(liveSec = it.liveSec + inSec, liveUsd = it.liveUsd + liveCost(inSec, outSec)) }
+        val c = if (translate) liveTranslateCost(inSec, outSec) else liveCost(inSec, outSec)
+        update { it.copy(liveSec = it.liveSec + inSec, liveUsd = it.liveUsd + c) }
     }
 
     /** One sentence spoken by ElevenLabs: a voice, at no Gemini cost. */

@@ -496,13 +496,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             override fun onTurn(heard: String, said: String, from: Lang, wav: ByteArray?) { liveTurn(owner, heard, said, from, wav) }
             override fun onError(message: String) = say(message)
             override fun onConnectFailed(reason: String) = liveFailed(owner, reason)
-        }, externalSpeaking = { speaker.speaking.value })
+        }, externalSpeaking = { speaker.speaking.value }, target = faceTarget(owner))
         interp = li
         if (owner == "hands" && store.cues) { li.muteFor(300); cues.listening() }
         li.start()
     }
 
     fun stopLive() { interp?.stop() }
+
+    /** Face to face, one person's button: the language to translate into, so Live Translate can be used. */
+    private fun faceTarget(owner: String): Lang? = if (!inFace) null else when (owner) {
+        "conv-ar" -> Lang.FA
+        "conv-fa" -> Lang.AR
+        else -> null
+    }
 
     /** Hands-free conversation: put the phone between you; it hears who speaks, translates and listens again. */
     fun toggleHandsFree() {
@@ -528,7 +535,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (replies.isNotEmpty()) replies = emptyList()
         // Someone is already speaking again: a late correction of the old sentence would only confuse.
         if (verifyJob?.isActive == true) { verifyJob?.cancel(); verifying = false }
-        val from = LiveInterpreter.spokenLang(heard, said)
+        // Face to face, Live Translate only translates into one language, so the button says who speaks.
+        val from = faceTarget(owner)?.other ?: LiveInterpreter.spokenLang(heard, said)
         val heard = if (LiveInterpreter.misheard(heard)) UNHEARD else heard // English letters for Arabic speech: hide them
         if (owner == "main") {
             input = heard; output = said; engine = "مباشر"; provisional = true; error = null
