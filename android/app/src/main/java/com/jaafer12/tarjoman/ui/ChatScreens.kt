@@ -158,6 +158,7 @@ fun ChatListScreen(vm: AppViewModel) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
             item {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TripEntry(vm)
                     if (all.isNotEmpty()) {
                         Surface(shape = RoundedCornerShape(50), color = c.surface, shadowElevation = 1.dp) {
                             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -752,6 +753,27 @@ private fun LangMic(vm: AppViewModel, lang: Lang, withMic: WithMic, modifier: Mo
                 },
                 fontWeight = FontWeight.ExtraBold, fontSize = 17.sp,
             )
+        }
+    }
+}
+
+/** The way into «رحلتي إلى إيران», on top of the chats: how many places are saved, or what it does. */
+@Composable
+private fun TripEntry(vm: AppViewModel) {
+    val c = MaterialTheme.colorScheme
+    val n = vm.trip.book.places.size
+    Surface(onClick = { vm.stopAll(); vm.trip.open = true }, shape = RoundedCornerShape(20.dp), color = c.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("✈️", fontSize = 26.sp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("رحلتي إلى إيران", fontWeight = FontWeight.Bold, color = c.onSecondaryContainer)
+                Text(
+                    if (n == 0) "شارك منشور أو صورة لمكان، والذكاء الاصطناعي يجيب دوامه وتقييمه وعنوانه"
+                    else "محفوظ: " + counted(n, "مكان", "مكانين", "أماكن") + (vm.trip.work?.let { if (it.error == null) " · يحلل مكان جديد…" else "" } ?: ""),
+                    fontSize = 13.sp, color = c.onSecondaryContainer, maxLines = 2,
+                )
+            }
         }
     }
 }

@@ -42,6 +42,21 @@
             </intent-filter>
         </activity>
 
+        <!-- Instagram / TikTok / YouTube / gallery → share a place → «رحلتي» finds it (its own name in the share sheet) -->
+        <activity-alias
+            android:name=".TripShare"
+            android:targetActivity=".MainActivity"
+            android:label="رحلتي · ترجمان"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity-alias>
+
         <!-- home-screen widget and quick-settings tile: open the app straight onto a listening mic -->
         <receiver
             android:name=".MicWidget"

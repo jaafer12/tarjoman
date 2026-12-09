@@ -301,7 +301,7 @@ object GeminiSmart {
         throw last ?: IOException("gemini")
     }
 
-    private suspend fun post(model: String, body: JSONObject, key: String, timeoutMs: Int): String = withContext(Dispatchers.IO) {
+    internal suspend fun post(model: String, body: JSONObject, key: String, timeoutMs: Int): String = withContext(Dispatchers.IO) {
         val c = URI("https://${GeminiLink.host}/v1beta/models/$model:generateContent").toURL().openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"

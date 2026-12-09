@@ -124,6 +124,13 @@ fun App(vm: AppViewModel) {
     val keepOn = vm.show != null || vm.liveOwner != null || vm.listeningOwner != null || vm.hearingOwner != null
     SideEffect { view.keepScreenOn = keepOn }
 
+    // «رحلتي إلى إيران» fills the screen (opened from the menu, or by sharing a post or photo to the app)
+    if (vm.trip.open) {
+        Scaffold(snackbarHost = { SnackbarHost(snack) }, containerColor = MaterialTheme.colorScheme.background) { _ -> TripScreen(vm) }
+        Dialogs(vm, withMic)
+        return
+    }
+
     // An open chat fills the screen, with its own header and mics, like a messaging app.
     vm.chats.current?.let { chat ->
         Scaffold(snackbarHost = { SnackbarHost(snack) }, containerColor = MaterialTheme.colorScheme.background) { _ ->
@@ -213,6 +220,7 @@ private fun TopBar(vm: AppViewModel) {
                 IconButton(onClick = { menu = true }) { Icon(Ic.Menu, "القائمة", tint = Color.White) }
                 if (vm.updates.update != null) Box(Modifier.padding(10.dp).size(10.dp).clip(CircleShape).background(Saffron).align(Alignment.TopStart))
                 DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(text = { Text("رحلتي إلى إيران ✈️", fontWeight = FontWeight.Bold) }, leadingIcon = { Icon(Ic.Star, null) }, onClick = { menu = false; vm.stopAll(); vm.trip.open = true })
                     DropdownMenuItem(text = { Text("استهلاكي اليوم") }, leadingIcon = { Icon(Ic.Meter, null) }, onClick = { menu = false; vm.showUsage = true })
                     DropdownMenuItem(
                         text = { Text(if (vm.updates.update != null) "تحديث جديد ${vm.updates.update!!.version}" else "تحقق من التحديث") },

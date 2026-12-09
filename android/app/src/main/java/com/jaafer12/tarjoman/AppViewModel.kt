@@ -62,6 +62,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     )
     val updates = UpdateCenter(app, store, viewModelScope, ::say)
     val prep = TravelPrep(app, store, speaker, translator, viewModelScope, ::say)
+    /** «رحلتي إلى إيران»: places shared from Instagram, TikTok, photos and videos. */
+    val trip = TripCenter(app, store, viewModelScope, ::say)
 
     // ---------- translate screen ----------
     var from by mutableStateOf(store.from); private set

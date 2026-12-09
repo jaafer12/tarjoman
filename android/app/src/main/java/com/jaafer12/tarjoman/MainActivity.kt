@@ -36,12 +36,24 @@ class MainActivity : ComponentActivity() {
         QuickMic.langOf(intent)?.let { vm.quickMic = it; intent?.action = null }
     }
 
-    /** A voice message shared from WhatsApp (or any app): hear and translate it. */
+    /** A voice message shared from WhatsApp (or any app): hear and translate it. A place shared to «رحلتي»: find it. */
     private fun handleShare(intent: Intent?) {
         handleQuickMic(intent)
         if (intent?.action != Intent.ACTION_SEND) return
-        val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) ?: return
-        vm.openSharedAudio(uri, intent.type)
+        val type = intent.type.orEmpty()
+        val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+        when {
+            // a post, photo or video of a place → «رحلتي»
+            uri != null && (type.startsWith("image/") || type.startsWith("video/")) -> vm.trip.shareMedia(uri, type)
+            uri != null -> vm.openSharedAudio(uri, intent.type)
+            type.startsWith("text/") -> {
+                val text = listOfNotNull(intent.getStringExtra(Intent.EXTRA_SUBJECT), intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString())
+                    .filter { it.isNotBlank() }.distinct().joinToString(" ")
+                if (text.isBlank()) return
+                vm.trip.shareText(text)
+            }
+            else -> return
+        }
         intent.action = null // handled
     }
 
