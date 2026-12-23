@@ -201,6 +201,14 @@ class LiveInterpreter(
                 Telemetry.count("live_translate_fallback")
                 modelIndex++; connect()
             }
+            // this model is busy or its own quota is used up: another one may still answer
+            !gotAnything && modelIndex < models.lastIndex && (
+                code == 429 || code == 503 || code == 1011 || code == 1013 || reason.contains("quota", true) ||
+                    reason.contains("exhausted", true) || reason.contains("high demand", true) || reason.contains("unavailable", true) || reason.contains("overloaded", true)
+                ) && !reason.contains("location", true) -> {
+                Telemetry.count("live_model_fallback")
+                modelIndex++; connect()
+            }
             reason.contains("quota", true) || reason.contains("exhausted", true) || code == 429 -> close("خلصت الحصة المجانية هسه، جرّب بعد شوية")
             // the newest model may be missing on some keys: try the next one before giving up
             // Google refuses Iran's internet: no other model or retry helps, only a VPN
@@ -549,8 +557,13 @@ class LiveInterpreter(
     }
 
     companion object {
-        /** Best first. 3.1 Flash Live heard Iraqi best in tests (3.8 Live mis-heard short Iraqi questions). */
-        val MODELS = listOf("gemini-3.1-flash-live-preview", "gemini-3.8-live")
+        /**
+         * Best first. Live 1 against 3.1 Flash Live in the app (2026-12-23): equal on single sentences (8 each, clean and
+         * with noise), but over two hands-free conversations (16 turns each) Live 1 cut two translations short and once
+         * said the previous one again; 3.1 did neither. So Live 1 is the backup when 3.1 is busy or out of quota.
+         * 3.8 Live mis-heard short Iraqi questions.
+         */
+        val MODELS = listOf("gemini-3.1-flash-live-preview", "gemini-live-1", "gemini-3.8-live")
         /** Made for interpreting; needs the target language, so only for turns whose direction is known. */
         const val TRANSLATE_MODEL = "gemini-4-live-translate"
         /** Quiet this long, with nothing new from the server, ends a Live Translate turn. */

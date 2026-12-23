@@ -38,6 +38,11 @@ class UsageTest {
         assertEquals(now * 2, Usage.cost("gemini-3.8-flash", "2027-01-01", meta), 1e-12)
     }
 
+    @Test fun backupTextModelHasItsOwnPrice() {
+        val meta = JSONObject("""{"promptTokenCount":300,"candidatesTokenCount":40}""")
+        assertEquals(300 * 0.3e-6 + 40 * 2.5e-6, Usage.cost("gemini-3.5-flash-lite", day, meta), 1e-12)
+    }
+
     @Test fun noMetadataCostsNothing() = assertEquals(0.0, Usage.cost("gemini-3.1-flash-lite", day, null), 0.0)
 
     @Test fun liveByTheMinute() = assertEquals(0.005 + 0.018, Usage.liveCost(60.0, 60.0), 1e-12)

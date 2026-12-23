@@ -52,6 +52,7 @@ object Usage {
             model.contains("tts") && model.contains("lite") -> Rate(0.5 * x, 0.5 * x, 0.0, 6.0 * x)
             model.contains("tts") -> Rate(0.5 * x, 0.5 * x, 0.0, 9.0 * x)
             model.contains("3.8-flash") -> Rate(0.75 * x, 1.5 * x, 3.75 * x, 3.75 * x)
+            model.contains("3.5-flash-lite") -> Rate(0.3, 0.3, 2.5, 2.5) // read on 2026-12-23
             model.contains("flash-lite") -> Rate(0.25, 0.5, 1.5, 1.5)
             model.contains("pro") -> Rate(2.0, 2.0, 12.0, 12.0) // the once-a-day key check: one token
             else -> Rate(0.3, 1.0, 2.5, 2.5) // gemini-flash-latest, 3.5-flash (not listed: close to their siblings)

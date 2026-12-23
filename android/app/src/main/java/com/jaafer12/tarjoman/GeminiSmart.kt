@@ -23,8 +23,13 @@ object GeminiSmart {
      * stronger model: flash-lite-latest got 6 of 40 wrong (جواز → گواه "witness", 11 → 10 o'clock,
      * صرافی → ATMs, a garbled Iraqi phrase); 3.1-flash-lite got 1 wrong in ~1.2 s. The thinking models
      * (flash-latest, 3.8-flash) were right but took ~5 s and were cut off when the output limit was low.
+     * 3.5-flash-lite is second: about 1 request in 5 failed for users (quota, busy, too slow) and flash-latest is often
+     * busy at the same time. It answers in ~1.2 s; its Arabic is a little rougher, but better than the plain translators.
      */
-    private val MODELS = listOf("gemini-3.1-flash-lite", "gemini-flash-latest")
+    private val MODELS = listOf("gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-latest")
+
+    /** How long a model may take while another one is left to try: the fast ones normally answer in 1-2 s. */
+    private const val NEXT_MODEL_MS = 8000
 
     /** The model [GeminiLink] asks to count a word, to see whether Gemini answers. */
     val PROBE_MODEL get() = MODELS[0]
@@ -288,7 +293,7 @@ object GeminiSmart {
         var last: Exception? = null
         for (m in MODELS) {
             try {
-                return post(m, body, key, timeoutMs)
+                return post(m, body, key, if (m == MODELS.last()) timeoutMs else minOf(timeoutMs, NEXT_MODEL_MS))
             } catch (e: GeminiVoice.KeyException) {
                 throw e
             } catch (e: GeminiVoice.LocationException) {
