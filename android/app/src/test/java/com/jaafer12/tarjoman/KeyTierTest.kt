@@ -22,7 +22,19 @@ class KeyTierTest {
         assertEquals(KeyTier.Tier.UNKNOWN, KeyTier.classify(503, "high demand"))
     }
 
-    @Test fun unknownKeyGetsTheFreeModel() = assertEquals(KeyTier.FREE_ACCURATE, KeyTier.accurateModel())
+    @Test fun onlyPaidKeysHaveAnAccurateModel() {
+        assertEquals(KeyTier.PAID_ACCURATE, KeyTier.accurateModel(KeyTier.Tier.PAID))
+        assertEquals(null, KeyTier.accurateModel(KeyTier.Tier.FREE))
+        assertEquals(null, KeyTier.accurateModel(KeyTier.Tier.UNKNOWN))
+    }
+
+    @Test fun backupOnlyWhenAnotherModelCouldAnswer() {
+        assertEquals(true, GeminiSmart.worthBackup(java.io.IOException("HTTP 503")))
+        assertEquals(true, GeminiSmart.worthBackup(GeminiVoice.QuotaException()))
+        assertEquals(false, GeminiSmart.worthBackup(GeminiVoice.KeyException()))
+        assertEquals(false, GeminiSmart.worthBackup(GeminiVoice.LocationException()))
+        assertEquals(false, GeminiSmart.worthBackup(null))
+    }
 
     @Test fun fingerprintIsShortAndNotTheKey() {
         val fp = KeyTier.fingerprint("AQ.example-key-for-test")

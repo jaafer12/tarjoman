@@ -11,7 +11,9 @@ import java.security.MessageDigest
  * it can actually use.
  *
  * Tested on 12 noisy Iraqi clips: on the paid key 3.8-flash answered all 12 in 4-9.5 s and heard 93% of the words;
- * on free keys it failed all 12 (busy), while 3.5-flash answered all 12, mostly in ~3 s, with 81%.
+ * on free keys it failed all 12 (busy). Free keys used 3.5-flash until Google started sending its requests to 3.6-flash:
+ * on 2026-12-23 and 2026-12-27 it was busy on 8 of 8, after 7-26 s. On 4 noisy clips nothing else free beat the fast
+ * model (3.1-flash-lite got 3 right; 3.5-transcribe 2, 3.5-flash-lite 2, helium 3 but slow), so free keys have none.
  *
  * How it tells them apart: a pro model has no free quota, so on a free key a one-token request answers 429 with
  * "free_tier ... limit: 0", and on a paid key it answers (1 input token, nothing generated). Checked once a day.
@@ -21,14 +23,13 @@ object KeyTier {
 
     const val PROBE_MODEL = "gemini-pro-latest"
     const val PAID_ACCURATE = "gemini-3.8-flash"
-    const val FREE_ACCURATE = "gemini-3.5-flash"
     private const val RECHECK_MS = 24 * 60 * 60_000L
 
     @Volatile var tier = Tier.UNKNOWN; private set
     @Volatile private var checkedFor: String? = null
 
-    /** The accurate hearing model for this key: the stronger one only when the key is known to be paid. */
-    fun accurateModel(): String = if (tier == Tier.PAID) PAID_ACCURATE else FREE_ACCURATE
+    /** The accurate hearing model for this key; null (the fast model's words are used) unless the key is known to be paid. */
+    fun accurateModel(tier: Tier = this.tier): String? = if (tier == Tier.PAID) PAID_ACCURATE else null
 
     /** The probe's answer: 2xx is paid, a free-tier quota refusal is free, anything else tells nothing. */
     fun classify(code: Int, body: String): Tier = when {

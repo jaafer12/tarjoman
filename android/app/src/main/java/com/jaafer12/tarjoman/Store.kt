@@ -80,6 +80,9 @@ class Store(ctx: Context) {
         }.getOrDefault(emptyList())
         set(v) = p.edit().putString("places", JSONArray().apply { v.forEach { put(JSONObject().put("n", it.name).put("f", it.fa).put("o", it.note).put("id", it.id)) } }.toString()).apply()
 
+    /** The page of the first-opening welcome the user reached (see [WelcomeCenter]). */
+    var welcomePage: Int get() = p.getInt("welcomePage", 0); set(v) = p.edit().putInt("welcomePage", v).apply()
+    /** The version whose "what's new" was closed; null until a new install has finished the welcome. */
     var lastSeenVersion: String? get() = p.getString("lastSeenVersion", null); set(v) = p.edit().putString("lastSeenVersion", v).apply()
 
     fun memo(from: Lang, text: String): String? = memo.getString(from.code + ":" + text, null)

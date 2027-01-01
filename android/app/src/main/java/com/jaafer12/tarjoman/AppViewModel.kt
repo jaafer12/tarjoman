@@ -236,13 +236,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (wav == null) { say(LiveInterpreter.NOTHING_HEARD); return@launch }
             runCatching { lastRecording.writeBytes(wav); hasRecording = true }
-            hearAndTranslate(wav, lang, owner, key, onDraft, onFinal)
+            hearAndTranslate(wav, lang, owner, key, onDraft = onDraft, onFinal = onFinal)
         }
     }
 
-    /** The accurate path: two models hear the recording, then Gemini translates the sure words. */
+    /** The accurate hearing model, or null when this key has none or it keeps failing (see [AccurateGate]). */
+    private fun accurateHearing(): String? = GeminiSmart.HEAR_ACCURATE?.takeIf { AccurateHearing.usable() }
+
+    /** The careful path: on a paid key two models hear the recording, on a free one the fast model; then Gemini translates the words. */
     private suspend fun hearAndTranslate(
         wav: ByteArray, lang: Lang, owner: String, key: String,
+        backup: Boolean = true,
         onDraft: (heard: String, translation: String) -> Unit,
         onFinal: (heard: String, translation: String) -> Unit,
     ) {
@@ -252,10 +256,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 coroutineScope {
                     // Left out for a few minutes after it failed twice in a row (see AccurateGate).
-                    val accurate = if (!AccurateHearing.usable()) null
-                        else async { runCatching { withTimeout(35_000) { GeminiSmart.transcribe(wav, lang, key, GeminiSmart.HEAR_ACCURATE, chatNames()) } } }
+                    val accurate = accurateHearing()?.let { m ->
+                        async { runCatching { withTimeout(35_000) { GeminiSmart.transcribe(wav, lang, key, m, chatNames()) } } }
+                    }
                     val fast = async { runCatching { GeminiSmart.transcribe(wav, lang, key, GeminiSmart.HEAR_FAST, chatNames()) } }
-                    val quick = fast.await().getOrNull()
+                    var first = fast.await()
+                    if (backup && accurate == null && GeminiSmart.worthBackup(first.exceptionOrNull()))
+                        first = runCatching { GeminiSmart.transcribe(wav, lang, key, GeminiSmart.HEAR_BACKUP, chatNames()) }
+                    val quick = first.getOrNull()
                     val quickAt = SystemClock.elapsedRealtime()
                     var draft = ""
                     if (!quick.isNullOrBlank() && accurate?.isActive == true) {
@@ -274,7 +282,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (sure != null) { if (sure.isSuccess) AccurateHearing.worked() else AccurateHearing.failed() }
                     val heard = sure?.getOrNull()?.takeIf { it.isNotBlank() } ?: quick
                     if (heard.isNullOrBlank()) {
-                        val e = sure?.exceptionOrNull() ?: fast.await().exceptionOrNull()
+                        val e = sure?.exceptionOrNull() ?: first.exceptionOrNull()
                         say(if (e == null) "الصوت ما وضح، قرّب الهاتف من فمك واحچي مرة ثانية" else geminiErrorText(e))
                         return@coroutineScope
                     }
@@ -559,7 +567,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // Rarely the live voice answers in English: redo that turn with the accurate hearing instead.
         val latin = said.count { it in 'A'..'Z' || it in 'a'..'z' }
         if (latin > said.count { it in '؀'..'ۿ' }) {
-            if (wav != null) { say("الترجمة الفورية طلعت غلط، يعيدها بدقة…"); redoAccurate(conv = owner != "main") }
+            if (wav != null) { say("الترجمة الفورية طلعت غلط، يعيدها بدقة…"); redoAccurate(conv = owner != "main", liveWrong = true) }
             return
         }
         if (h != UNHEARD) remember(from, h, said)
@@ -589,16 +597,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun verifyLive(owner: String, from: Lang, wav: ByteArray, live: String, heard: String) {
         val key = store.geminiKey ?: return
         if (!GeminiLink.usable) return
-        // While the accurate model is paused (it kept failing), there is no check: it would only time out.
-        val check = store.liveCheck && AccurateHearing.usable()
+        // No check on a free key, or while the accurate model is paused (it kept failing): it would only time out.
+        val sureModel = if (store.liveCheck) accurateHearing() else null
+        val check = sureModel != null
         val names = chatNames()
         verifyJob?.cancel()
         verifyJob = viewModelScope.launch {
             verifying = check
             try {
                 coroutineScope {
-                    val accurate = if (!check) null
-                        else async { runCatching { withTimeout(30_000) { GeminiSmart.transcribe(wav, from, key, GeminiSmart.HEAR_ACCURATE, names) } } }
+                    val accurate = sureModel?.let { m ->
+                        async { runCatching { withTimeout(30_000) { GeminiSmart.transcribe(wav, from, key, m, names) } } }
+                    }
                     var shown = heard
                     // The re-hearing can write English letters too (fast model on "الدوش ما بيه ماي حار"): then keep what is shown.
                     fun usable(t: String?) = !t.isNullOrBlank() && !LiveInterpreter.misheard(t)
@@ -652,8 +662,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Runs the last live turn through the slow, accurate hearing (for prices and names that matter). */
-    fun redoAccurate(conv: Boolean) {
+    /**
+     * Runs the last live turn through the careful hearing (for prices and names that matter).
+     * If the hearing is busy, the live translation stays and the button comes back: the rough backup model turned a
+     * right "شكد الكروة" into "شوكت الكروة" here. It is used only when the live translation is known to be wrong ([liveWrong]).
+     */
+    fun redoAccurate(conv: Boolean, liveWrong: Boolean = false) {
         val (lang, wav) = lastLive ?: return
         val key = store.geminiKey ?: return
         if (hearingOwner != null) return
@@ -663,8 +677,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         canRedo = false
         val owner = if (conv) "conv-" + lang.code else "main"
         recJob = viewModelScope.launch {
-            if (conv) hearAndTranslate(wav, lang, owner, key, { h, t -> convDraft(lang, h, t) }, { h, t -> convFinal(lang, h, t) })
-            else { changeFrom(lang); hearAndTranslate(wav, lang, owner, key, ::mainDraft) { h, t -> mainFinal(lang, h, t) } }
+            var done = false
+            if (conv) hearAndTranslate(wav, lang, owner, key, backup = liveWrong, { h, t -> convDraft(lang, h, t) }, { h, t -> done = true; convFinal(lang, h, t) })
+            else { changeFrom(lang); hearAndTranslate(wav, lang, owner, key, backup = liveWrong, ::mainDraft) { h, t -> done = true; mainFinal(lang, h, t) } }
+            if (!done) canRedo = true
         }
     }
 
@@ -721,9 +737,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }.getOrNull()
             note = Note(incoming = true, stage = "يسمع الرسالة…", original = original)
             coroutineScope {
-                val accurate = if (!AccurateHearing.usable()) null
-                    else async { runCatching { withTimeout(60_000) { GeminiSmart.hearNote(bytes, mime, key, GeminiSmart.HEAR_ACCURATE, store.names) } } }
-                val fast = runCatching { GeminiSmart.hearNote(bytes, mime, key, GeminiSmart.HEAR_FAST, store.names) }.getOrNull()
+                val accurate = accurateHearing()?.let { m ->
+                    async { runCatching { withTimeout(60_000) { GeminiSmart.hearNote(bytes, mime, key, m, store.names) } } }
+                }
+                // No rough backup model here: it turned "2 million a night" into "2 million for two nights", and the traveller can't tell.
+                val first = runCatching { GeminiSmart.hearNote(bytes, mime, key, GeminiSmart.HEAR_FAST, store.names) }
+                val fast = first.getOrNull()
                 if (fast != null && fast.heard.isNotBlank() && accurate?.isActive == true) {
                     note = note?.copy(stage = "يتأكد…", lang = fast.lang, heard = fast.heard, translation = fast.translation, draft = true)
                 }
@@ -732,7 +751,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (sure != null) { if (sure.isSuccess) AccurateHearing.worked() else AccurateHearing.failed() }
                 val r = sure?.getOrNull()?.takeIf { it.heard.isNotBlank() } ?: fast
                 if (r == null || r.heard.isBlank()) {
-                    note = note?.copy(stage = "", draft = false, error = if (r != null) "ما بيها كلام واضح" else noteError(sure?.exceptionOrNull())); return@coroutineScope
+                    note = note?.copy(stage = "", draft = false, error = if (r != null) "ما بيها كلام واضح" else noteError(sure?.exceptionOrNull() ?: first.exceptionOrNull())); return@coroutineScope
                 }
                 note = note?.copy(stage = "", lang = r.lang, heard = r.heard, translation = r.translation, draft = false)
                 remember(r.lang, r.heard, r.translation)
@@ -763,7 +782,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             note = Note(incoming = false, stage = "يكتب ويترجم…")
             // The fast model is enough here: the traveller sees the Arabic it heard and can record again.
             val t = runCatching { GeminiSmart.hearNote(wav, "audio/wav", key, GeminiSmart.HEAR_FAST, store.names, hint = Lang.AR) }
-                .recoverCatching { GeminiSmart.hearNote(wav, "audio/wav", key, GeminiSmart.HEAR_ACCURATE, store.names, hint = Lang.AR) }
+                .recoverCatching { GeminiSmart.hearNote(wav, "audio/wav", key, GeminiSmart.HEAR_ACCURATE ?: GeminiSmart.HEAR_BACKUP, store.names, hint = Lang.AR) }
             val res = t.getOrNull()
             if (res == null || res.heard.isBlank()) { note = Note(incoming = false, error = if (res != null) "الصوت ما وضح، سجّل مرة ثانية" else noteError(t.exceptionOrNull())); return@launch }
             remember(res.lang, res.heard, res.translation)
@@ -956,14 +975,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun changeMaleVoice(v: Boolean) { maleVoice = v; store.maleVoice = v; prep.countCached() }
 
-    fun saveKey(k: String) {
+    /** [test] speaks a Persian sentence with the new key. */
+    fun saveKey(k: String, test: Boolean = true) {
         store.geminiKey = k.ifBlank { null }
         hasKey = store.geminiKey != null
         liveFailedAt = null // a new key deserves a fresh try
         hintedFor = null
         GeminiLink.keyChanged()
         checkKeyTier()
-        if (hasKey) testVoice()
+        if (hasKey && test) testVoice()
     }
 
     fun removeKey() { store.geminiKey = null; hasKey = false; GeminiLink.keyChanged(); checkKeyTier(); say("انحذف المفتاح") }
@@ -1007,6 +1027,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- Gemini connection indicator ----------
     /** The user tapped the indicator: check now and say what it means (the change itself is not announced twice). */
     @Volatile private var manualCheck = false
+
+    /** The first opening of the app; its key check speaks for itself, so the change is not announced too. */
+    val welcome: WelcomeCenter = WelcomeCenter(
+        store, viewModelScope, saveKey = { saveKey(it, test = false) },
+        checkKey = { manualCheck = true; try { GeminiLink.checkNow() } finally { manualCheck = false } },
+        onDone = updates::closeNews,
+    )
 
     fun recheckGemini() {
         if (manualCheck) return

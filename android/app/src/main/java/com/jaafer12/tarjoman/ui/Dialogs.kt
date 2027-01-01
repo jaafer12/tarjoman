@@ -55,6 +55,9 @@ fun ShowDialog(data: ShowData, vm: AppViewModel) {
     val c = MaterialTheme.colorScheme
     var flipped by remember { mutableStateOf(false) }
     val speaking by vm.speaker.speaking.collectAsState()
+    // The app's messages appear behind this window, so tapping «اسمع» without a key looked like nothing happened.
+    var message by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.messages.collect { message = it } }
     // the screen is kept on by App() while this is shown
     Dialog(onDismissRequest = { vm.show = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = c.background) {
@@ -78,9 +81,10 @@ fun ShowDialog(data: ShowData, vm: AppViewModel) {
                         Text(data.original, color = c.onSurfaceVariant, textAlign = TextAlign.Center)
                     }
                 }
+                message?.let { Text(it, Modifier.padding(bottom = 12.dp), color = c.onSurfaceVariant, fontSize = 14.sp, textAlign = TextAlign.Center) }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
-                        onClick = { if (speaking) vm.stopSpeaking() else vm.speak(data.text, data.lang) },
+                        onClick = { message = null; if (speaking) vm.stopSpeaking() else vm.speak(data.text, data.lang) },
                         colors = ButtonDefaults.buttonColors(containerColor = if (speaking) Saffron else c.primary),
                         modifier = Modifier.height(54.dp),
                     ) {
@@ -432,13 +436,13 @@ private fun AiVoiceSection(vm: AppViewModel) {
     Text(
         when (vm.keyTier) {
             com.jaafer12.tarjoman.KeyTier.Tier.PAID -> "مفتاح مدفوع: يستخدم أدق نموذج للسماع"
-            com.jaafer12.tarjoman.KeyTier.Tier.FREE -> "مفتاح مجاني: يستخدم أحسن نموذج يشتغل بالمجاني"
-            com.jaafer12.tarjoman.KeyTier.Tier.UNKNOWN -> "نوع المفتاح بعده ما انعرف: يستخدم نموذج المجاني لحد ما يتأكد"
+            com.jaafer12.tarjoman.KeyTier.Tier.FREE -> "مفتاح مجاني: يستخدم النموذج السريع للسماع، لأن الدقيق مضغوط وما يجاوب بالمجاني"
+            com.jaafer12.tarjoman.KeyTier.Tier.UNKNOWN -> "نوع المفتاح بعده ما انعرف: يستخدم النموذج السريع لحد ما يتأكد"
         },
         fontSize = 13.sp, color = c.onSurfaceVariant,
     )
     SwitchRow("ترجمة صوتية فورية", "مثل المترجم البشري: الصوت المترجم يطلع بعد ثانية من ما تسكت. إذا طفّيته، يرجع للالتقاط الدقيق البطيء", vm.liveVoice, vm::changeLiveVoice)
-    SwitchRow("تأكيد تلقائي للترجمة الفورية", "بعد كل جملة، الموديل الدقيق يعيد يسمعها. إذا لگى غلط بالمعنى أو اسم أو رقم، يقرا التصحيح", vm.liveCheck, vm::changeLiveCheck)
+    SwitchRow("تأكيد تلقائي للترجمة الفورية", "يشتغل بالمفتاح المدفوع بس: بعد كل جملة، الموديل الدقيق يعيد يسمعها. إذا لگى غلط بالمعنى أو اسم أو رقم، يقرا التصحيح", vm.liveCheck, vm::changeLiveCheck)
     SwitchRow("صفرة واهتزاز بالمحادثة بدون أزرار", "الهاتف على الطاولة وما أحد يباوع عليه: صفرة واهتزاز لما يبدأ يسمع، وصفرتين لما يوقف", vm.cuesOn, vm::changeCues)
     SwitchRow("ردود سريعة مقترحة", "بعد ما الإيراني يحچي، تطلع ٣ ردود تضغط عليها", vm.quickReplies, vm::changeQuickReplies)
     SwitchRow("لفظ الفارسي بالحروف العربية", "تحت كل ترجمة فارسية تطلع طريقة لفظها، حتى تگدر تگولها بصوتك", vm.showSaying, vm::changeShowSaying)

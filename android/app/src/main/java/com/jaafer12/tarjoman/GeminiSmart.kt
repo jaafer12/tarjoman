@@ -118,7 +118,14 @@ object GeminiSmart {
      * answered all 12 with 93%, so the accurate model depends on the key ([KeyTier]).
      */
     const val HEAR_FAST = "gemini-3.1-flash-lite"
-    val HEAR_ACCURATE get() = KeyTier.accurateModel()
+    /** Null on free keys: no accurate model answers them (see [KeyTier]). */
+    val HEAR_ACCURATE: String? get() = KeyTier.accurateModel()
+    /** Only when the fast model fails and there is no accurate one: rougher in noise, but rarely busy. */
+    const val HEAR_BACKUP = "gemini-3.5-flash-lite"
+
+    /** Another model may still answer after this failure (busy, quota, slow), unlike a wrong key, the location or no network. */
+    fun worthBackup(e: Throwable?): Boolean =
+        e != null && e !is GeminiVoice.KeyException && e !is GeminiVoice.LocationException && !e.isNoConnection()
 
     /**
      * Writes down exactly what was said: verbatim, Iraqi spelling kept, nothing corrected or completed.

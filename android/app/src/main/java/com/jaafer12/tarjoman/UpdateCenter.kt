@@ -17,7 +17,7 @@ class UpdateCenter(
 ) {
     val version: String = BuildConfig.VERSION_NAME
     val changelog: List<ChangeEntry> = Updater.changelog(app)
-    var showNews by mutableStateOf(store.lastSeenVersion != version) // marked seen when the window is closed
+    var showNews by mutableStateOf(store.lastSeenVersion.let { it != null && it != version }) // marked seen when the window is closed; a new install gets the welcome instead
     fun closeNews() { showNews = false; store.lastSeenVersion = version }
 
     var update by mutableStateOf<Updater.Release?>(null); private set

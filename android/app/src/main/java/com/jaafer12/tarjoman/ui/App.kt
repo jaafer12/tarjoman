@@ -140,6 +140,24 @@ fun App(vm: AppViewModel) {
         return
     }
 
+    // The first opening: try a phrase, add the key, pick where to start. Something shared to the app, or a mic, goes first (above).
+    vm.welcome.page?.let { page ->
+        Scaffold(snackbarHost = { SnackbarHost(snack) }, containerColor = MaterialTheme.colorScheme.background) { pad ->
+            WelcomeScreen(vm, page, modifier = Modifier.padding(pad), onStart = { start ->
+                when (start) {
+                    WelcomeStart.HOME -> tab = 0
+                    WelcomeStart.TRANSLATE -> tab = 1
+                    WelcomeStart.FACE -> tab = FACE_TAB
+                    WelcomeStart.TRIP -> vm.trip.open = true
+                }
+                vm.welcome.finish()
+            })
+        }
+        // the terms wait until the user has tried a phrase (nothing is sent or counted before accepting)
+        Dialogs(vm, withMic, terms = page != com.jaafer12.tarjoman.WelcomeCenter.TRY || vm.note != null)
+        return
+    }
+
     Scaffold(
         topBar = { if (tab != FACE_TAB) TopBar(vm) },
         bottomBar = {
@@ -181,7 +199,7 @@ fun App(vm: AppViewModel) {
 }
 
 @Composable
-private fun Dialogs(vm: AppViewModel, withMic: WithMic) {
+private fun Dialogs(vm: AppViewModel, withMic: WithMic, terms: Boolean = true) {
     vm.show?.let { ShowDialog(it, vm) }
     if (vm.updates.showNews) NewsDialog(vm)
     if (vm.showSettings) SettingsDialog(vm)
@@ -189,7 +207,7 @@ private fun Dialogs(vm: AppViewModel, withMic: WithMic) {
     if (vm.updates.showUpdate) UpdateDialog(vm)
     if (vm.note != null) NoteDialog(vm, withMic)
     vm.crashReport?.let { report -> if (!vm.updates.showNews) CrashDialog(report, vm) }
-    if (vm.askTerms && !vm.updates.showNews && vm.crashReport == null) TermsDialog(vm)
+    if (terms && vm.askTerms && !vm.updates.showNews && vm.crashReport == null) TermsDialog(vm)
     if (vm.rating != null) RateDialog(vm)
 }
 
